@@ -1,0 +1,225 @@
+@font-face {
+  /* Figma uses GT Planar Light (trial). Used when installed locally; to ship it,
+     add a licensed woff2 here, e.g. url('/fonts/GT-Planar-Light.woff2').
+     Everyone else gets Inter Light. */
+  font-family: 'GT Planar';
+  font-weight: 300;
+  font-style: normal;
+  font-display: swap;
+  src: local('GT Planar Trial Light'), local('GT Planar Light'), local('GTPlanarTrial-Light'), local('GTPlanar-Light');
+}
+
+:root {
+  --frame-bg: #281a25;
+  --paper: #fcfcf2;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--frame-bg);
+  color: var(--paper);
+  font-family: 'GT Planar', Inter, ui-sans-serif, system-ui, sans-serif;
+  font-weight: 300;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+.metrics-page {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.metrics-page--record {
+  justify-content: flex-start;
+  padding-left: 24px;
+  gap: 24px;
+}
+
+.metrics-stage {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+  background: var(--frame-bg);
+  touch-action: none;
+}
+
+.metrics-canvas {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 0.9s ease;
+}
+
+.metrics-stage.is-ready .metrics-canvas {
+  opacity: 1;
+}
+
+.metrics-overlay {
+  position: absolute;
+  inset: 0;
+  display: block;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.metrics-loading {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+.metrics-debug {
+  position: fixed;
+  left: 8px;
+  bottom: 8px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.6);
+  font: 11px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #fff;
+  pointer-events: none;
+  z-index: 10;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.sr-only:focus-within {
+  /* Reveal the keyboard controls when tabbed into */
+  position: fixed;
+  left: 12px;
+  top: 12px;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 12px;
+  clip: auto;
+  white-space: normal;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: rgba(8, 6, 12, 0.92);
+  border-radius: 8px;
+  z-index: 20;
+  font-size: 13px;
+}
+
+.record-panel {
+  width: 260px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  border-radius: 10px;
+  background: rgba(8, 6, 12, 0.72);
+  border: 1px solid rgba(252, 252, 242, 0.1);
+  font-size: 13px;
+}
+
+.record-panel h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.record-panel__hint {
+  margin: 0;
+  opacity: 0.65;
+  line-height: 1.4;
+}
+
+.record-panel label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  opacity: 0.9;
+}
+
+.record-panel select,
+.record-panel button {
+  font: inherit;
+  color: var(--paper);
+  background: rgba(252, 252, 242, 0.06);
+  border: 1px solid rgba(252, 252, 242, 0.18);
+  border-radius: 6px;
+  padding: 7px 10px;
+}
+
+.record-panel button {
+  cursor: pointer;
+}
+
+.record-panel button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.record-panel__go {
+  background: var(--paper) !important;
+  color: #291a2b !important;
+  font-weight: 400 !important;
+}
+
+.record-panel__progress {
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(252, 252, 242, 0.14);
+  overflow: hidden;
+}
+
+.record-panel__progress > div {
+  height: 100%;
+  background: var(--paper);
+  transition: width 0.1s linear;
+}
+
+.record-panel__status {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.record-panel__error {
+  margin: 0;
+  color: #ffb39a;
+  line-height: 1.4;
+}
+
+@media (max-width: 720px) {
+  .metrics-page--record {
+    flex-direction: column;
+    padding: 12px;
+  }
+}

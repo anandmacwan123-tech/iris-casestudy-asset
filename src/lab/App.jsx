@@ -558,7 +558,7 @@ export function App() {
       if (!isStudio && !recording.isOrchestrated) {
         return {
           'Open record studio →': button(() => {
-            window.location.href = '/record'
+            window.location.href = '/lab/record'
           })
         }
       }
@@ -667,7 +667,7 @@ export function App() {
         return {
           ...shared,
           '← Back to lab': button(() => {
-            window.location.href = '/'
+            window.location.href = '/lab'
           })
         }
       }

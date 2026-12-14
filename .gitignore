@@ -21,3 +21,7 @@ Thumbs.db
 *.log
 npm-debug.log*
 .cache/
+
+# Cloudflare
+.wrangler/
+.dev.vars*

@@ -33,7 +33,7 @@ class ErrorBoundary extends Component {
 }
 
 function isRecordStudioPath() {
-  return window.location.pathname.replace(/\/$/, '') === '/record'
+  return window.location.pathname.replace(/\/$/, '') === '/lab/record'
 }
 
 function Root() {
@@ -49,4 +49,6 @@ function Root() {
   )
 }
 
-createRoot(document.getElementById('root')).render(<Root />)
+export function mountLab(el) {
+  createRoot(el).render(<Root />)
+}

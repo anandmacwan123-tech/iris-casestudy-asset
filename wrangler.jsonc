@@ -1,0 +1,12 @@
+{
+  // Cloudflare Workers — static assets only (no Worker script).
+  // `npm run deploy` builds with Vite, then uploads ./dist.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "iris-flower-metrics",
+  "compatibility_date": "2025-09-01",
+  "assets": {
+    "directory": "./dist",
+    // Client-side routes (/record, /lab, /lab/record) all serve index.html
+    "not_found_handling": "single-page-application"
+  }
+}
