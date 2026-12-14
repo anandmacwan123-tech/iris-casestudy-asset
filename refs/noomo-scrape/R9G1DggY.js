@@ -1,0 +1,1 @@
+import{b as e,u as l,__tla as r}from"./BIHZGmOZ.js";import{O as o,a9 as n,E as u}from"./OhEgCIGW.js";let a,_=Promise.all([(()=>{try{return r}catch{}})()]).then(async()=>{a={__name:"default",setup(m){const t=e();return l({bodyAttrs:{class:t.name+"-page"}}),(s,p)=>(u(),o("div",null,[n(s.$slots,"default")]))}}});export{_ as __tla,a as default};

@@ -1,0 +1,26 @@
+# Glass + ink defaults (from tuned leva values)
+
+## material
+backside=false
+thickness=3
+backsideThickness=1.32
+reflectivity=0.09
+roughness=0.32
+anisotropy=0.48
+chromaticAberration=1
+distortion=0.83
+temporalDistortion=0
+anisotropicBlur=4.76
+color=#cef6ff
+
+## petal glass
+thickness=0.4
+distortion=2.4
+
+## ink wash
+palette=Lilac + Indigo
+flow speed=1.5
+zoom=1.9
+ink amount=1
+bleed=1
+contrast=1.5

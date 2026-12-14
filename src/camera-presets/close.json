@@ -1,0 +1,7 @@
+{
+  "id": "close",
+  "label": "Close",
+  "position": [1.1, 0.35, 4.2],
+  "target": [0, -0.15, 0],
+  "fov": 38
+}
