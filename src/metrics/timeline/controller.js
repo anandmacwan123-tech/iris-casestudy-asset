@@ -1,11 +1,11 @@
 import { blendStates, deriveSceneParams, evaluateTimeline } from './evaluate.js'
 import { EASE_IN_OUT, clamp01, easeInOutCubic } from './easing.js'
-import { LOOP_SECONDS, SEGMENTS, SLIDER, pctToSeconds } from './tracks.js'
+import { LOOP_SECONDS, PLAYBACK_RATE, SEGMENTS, SLIDER, pctToSeconds } from './tracks.js'
 
-const IDLE_RESUME_MS = 6000
-const BLEND_MS = 650
+const IDLE_RESUME_MS = 8000
+const BLEND_MS = 1200
 const FORWARD_PLAY_LIMIT_S = 7.5
-const TOGGLE_MS = 620
+const TOGGLE_MS = 1100
 
 const wrap = (t) => ((t % LOOP_SECONDS) + LOOP_SECONDS) % LOOP_SECONDS
 const forwardDistance = (from, to) => wrap(to - from)
@@ -61,7 +61,7 @@ export function createController({ startTime = 0, frozen = false } = {}) {
     const fwd = forwardDistance(playhead, holdT)
     const insideSeg = forwardDistance(entryT, playhead) <= holdT - entryT
     if (insideSeg || fwd <= FORWARD_PLAY_LIMIT_S) {
-      speed = insideSeg ? 1 : 1.8
+      speed = insideSeg ? 1 : 1.6
     } else {
       startBlend(now)
       playhead = entryT
@@ -92,7 +92,8 @@ export function createController({ startTime = 0, frozen = false } = {}) {
 
     /** Advance one frame. `now` is a ms timestamp (performance.now / rAF). */
     update(now) {
-      const dt = lastNow == null ? 0 : Math.min(0.1, Math.max(0, (now - lastNow) / 1000))
+      // Timeline seconds elapsed (real time × PLAYBACK_RATE)
+      const dt = (lastNow == null ? 0 : Math.min(0.1, Math.max(0, (now - lastNow) / 1000))) * PLAYBACK_RATE
       lastNow = now
       const prevMode = mode
 

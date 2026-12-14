@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { LUTImageLoader } from 'three/addons/loaders/LUTImageLoader.js'
-import { FRAME, WINDOW } from '../timeline/tracks.js'
+import { FRAME } from '../timeline/tracks.js'
 import { BLUR_AMOUNT, FLOWER_BOUNDS, FOCUS, REST_PORTAL, WINDOW_LOOK } from './config.js'
 import { COMPILED_LOOKS, applyLook } from './looks.js'
 
@@ -114,7 +114,7 @@ export function Compositor({ registry, controller, quality }) {
       gl.toneMapping = THREE.NoToneMapping
       gl.outputColorSpace = THREE.LinearSRGBColorSpace
 
-      const needLight = s.windowOpacity > 0.002 && s.lightMix > 0.002
+      const needLight = s.windowAlpha > 0.002 && s.lightMix > 0.002
 
       // ——— 1. Dark (base) pass ———
       renderLook(gl, scene, camera, registry, COMPILED_LOOKS.dark, res.dark)
@@ -158,11 +158,12 @@ export function Compositor({ registry, controller, quality }) {
       u.uDof.value = s.focusWeight
       u.uFocusDist.value = focusDist
       u.uFocusRange.value = focusRange
-      u.uWindowOpacity.value = s.windowOpacity
-      u.uWindowCenter.value.set(WINDOW.centerX / FRAME.width, 1 - WINDOW.centerY / FRAME.height)
-      u.uWindowRadius.value = (WINDOW.radius * s.windowScale) / FRAME.height
-      u.uWindowFeather.value = WINDOW_LOOK.featherPx / FRAME.height
-      u.uOutsideBlur.value = WINDOW_LOOK.outsideBlur
+      u.uWindowOpacity.value = s.windowAlpha
+      u.uWindowCenter.value.set(s.windowCX / FRAME.width, 1 - s.windowCY / FRAME.height)
+      u.uWindowRadius.value = s.windowR / FRAME.height
+      // Crisp edge: ~1 plate pixel of anti-aliasing, hidden under the ring stroke
+      u.uWindowFeather.value = WINDOW_LOOK.edgePx / h
+      u.uOutsideBlur.value = WINDOW_LOOK.outsideBlur * s.outsideBlurMix
       u.uLightMix.value = needLight ? s.lightMix : 0
 
       gl.setRenderTarget(res.composite)
@@ -527,8 +528,8 @@ function createCompositeMaterial() {
         float inside = 1.0 - smoothstep(uWindowRadius - uWindowFeather, uWindowRadius, length(p));
         float win = inside * uWindowOpacity;
 
-        // Outside the window: base look, softened a touch while the window is open
-        float outsideSoft = max(max(rest * (1.0 - uDof), coc), uOutsideBlur * uWindowOpacity);
+        // Outside the window: base look, blur fading in as the circle opens
+        float outsideSoft = max(rest * (1.0 - uDof), uOutsideBlur);
         vec3 outsideCol = mix(sharpCol, softCol, outsideSoft);
 
         // Inside: the same flower, in the Light look (or base look once toggled to DARK)

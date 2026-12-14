@@ -2,15 +2,15 @@
 
 The **Flower metrics** animation from Figma (`MT WEBSITE MISC – ANAND`, node `70:22623`), rebuilt on the real-time glass iris from the Glass Texture Lab.
 
-A 19.15 s loop that walks through three parameters of the flower:
+A slow ~32 s loop (the Figma timing at 0.6× speed, `PLAYBACK_RATE` in `timeline/tracks.js`) that walks through three parameters of the flower:
 
 | Step | What happens |
 | --- | --- |
-| **Focus** | The ring grows into a magnifying-glass window. Inside, the slider sweeps a depth-of-field focal plane from the near petals to the far leaves. Whatever is in focus comes through crisp and vivid; everything else dissolves into the pale Light filter. |
+| **Focus** | The ring grows into a sharp-edged magnifying-glass window that expands with it, while the flower outside slowly blurs. Inside, the slider sweeps a depth-of-field focal plane from the near petals to the far leaves. Whatever is in focus comes through crisp and vivid; everything else dissolves into the pale Light filter. |
 | **Bloom** | The camera brings the flower to centre stage, and the slider scrubs the GLB from closed bud to fully open. |
-| **Colour** | A toggle flips the window between the Light and Dark looks. |
+| **Colour** | A square-knob toggle flips the window between the Light and Dark looks. |
 
-Outside the window, the same flower stays in its Dark look, slightly softened. The window fades in once the ring has grown, with a feathered edge.
+Outside the window, the same flower stays in its Dark look; the blur outside fades in as the circle opens and out as it closes.
 
 ## Behaviour
 

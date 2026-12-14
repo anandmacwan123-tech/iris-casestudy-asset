@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { LOOP_SECONDS } from '../timeline/tracks.js'
+import { LOOP_DURATION } from '../timeline/tracks.js'
 import { EXPORT_FORMATS, EXPORT_SIZES, canExportVideo, exportLoop } from './exportLoop.js'
 
 /** /record — export one seamless loop of the animation as a video file. */
@@ -45,7 +45,7 @@ export function RecordPanel({ controller, getThree, enterExportQuality, exitExpo
     <aside className="record-panel" aria-label="Record video">
       <h2>Record loop</h2>
       <p className="record-panel__hint">
-        Exports one seamless {LOOP_SECONDS}s loop, rendered frame by frame at full quality.
+        Exports one seamless {LOOP_DURATION.toFixed(1)}s loop, rendered frame by frame at full quality.
       </p>
 
       <label>

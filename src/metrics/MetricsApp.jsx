@@ -244,7 +244,7 @@ function DebugHud({ controller }) {
       const s = controller.state
       setText(
         `${controller.mode}  t=${controller.playhead.toFixed(2)}s  ${s.pct.toFixed(1)}%  ` +
-          `win=${s.windowOpacity.toFixed(2)} f=${s.focusWeight.toFixed(2)}/${s.focusFrac.toFixed(2)} ` +
+          `win=${s.windowAlpha.toFixed(2)}/${s.windowOpen.toFixed(2)} f=${s.focusWeight.toFixed(2)}/${s.focusFrac.toFixed(2)} ` +
           `b=${s.bloomWeight.toFixed(2)}/${s.bloomFrac.toFixed(2)} light=${s.lightMix.toFixed(2)}`
       )
       raf = requestAnimationFrame(tick)

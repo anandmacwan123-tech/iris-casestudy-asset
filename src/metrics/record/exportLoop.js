@@ -8,7 +8,7 @@ import {
   getFirstEncodableVideoCodec
 } from 'mediabunny'
 import { drawOverlay } from '../overlay/drawOverlay.js'
-import { FRAME, LOOP_SECONDS } from '../timeline/tracks.js'
+import { FRAME, LOOP_DURATION, PLAYBACK_RATE } from '../timeline/tracks.js'
 
 export const EXPORT_SIZES = [
   { id: '1x', label: '768 × 1024', scale: 1 },
@@ -31,7 +31,7 @@ export function canExportVideo() {
  * Frame-stepped, deterministic export of one full loop (same idea as the lab's
  * captureWebM): every frame the timeline is frozen at i / fps, the R3F scene is
  * advanced once, then WebGL canvas + 2D overlay are composited and encoded with
- * an exact timestamp — so a slow machine still produces a perfect 19.15s loop.
+ * an exact timestamp — so a slow machine still produces a perfect loop.
  *
  * @param {object} opts
  * @param {import('@react-three/fiber').RootState} opts.three  R3F root state (gl, advance, setFrameloop…)
@@ -93,14 +93,15 @@ export async function exportLoop({
       await nextFrame()
     }
 
-    const total = maxFrames > 0 ? Math.min(maxFrames, Math.round(LOOP_SECONDS * fps)) : Math.round(LOOP_SECONDS * fps)
+    const loopFrames = Math.round(LOOP_DURATION * fps)
+    const total = maxFrames > 0 ? Math.min(maxFrames, loopFrames) : loopFrames
     for (let i = 0; i < total; i++) {
       if (shouldCancel?.()) {
         cancelled = true
         break
       }
       const t = i / fps
-      controller.freezeAt(t)
+      controller.freezeAt(t * PLAYBACK_RATE) // video time → Figma timeline time
       // Two passes so per-mesh refraction captures see this frame's siblings
       three.advance(performance.now())
       three.advance(performance.now())

@@ -52,13 +52,13 @@ export const BLUR_AMOUNT = 1.7
 
 /** Magnifying-glass window. */
 export const WINDOW_LOOK = {
-  /** Feathered edge, in px of the 1024px-tall frame. */
-  featherPx: 46,
-  /** Blur outside the window while it's open (0–1 of the blur plate). */
-  outsideBlur: 0.55
+  /** Crisp edge: anti-aliasing width in plate pixels (sits under the ring stroke). */
+  edgePx: 1.25,
+  /** Blur outside the window once fully open (0–1 of the blur plate); fades in as it opens. */
+  outsideBlur: 0.95
 }
 
-/** Loop-periodic ambient motion (integer cycles per 19.15s loop → seamless video loops). */
+/** Loop-periodic ambient motion (integer cycles per loop → seamless video loops). */
 export const AMBIENT = {
   envSwing: 0.3,
   breezeStrength: 0.01

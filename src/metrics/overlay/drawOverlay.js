@@ -104,7 +104,7 @@ export function drawOverlay(ctx, s, scale) {
     ctx.globalAlpha = a
     roundRect(ctx, trackX, SLIDER.centerY - 1, trackW, 2, 1, rgba(ink, 0.36))
     roundRect(ctx, TOGGLE.trackLeft, SLIDER.centerY - 1, Math.max(1.5, s.toggleThumb), 2, 1, rgba(ink))
-    drawThumb(ctx, TOGGLE.trackLeft + s.toggleThumb, SLIDER.centerY, ink)
+    drawSquareThumb(ctx, TOGGLE.trackLeft + s.toggleThumb, SLIDER.centerY, ink)
 
     const capH = LABEL.size * capRatio
     ctx.font = `${FONT_WEIGHT} ${LABEL.size}px ${OVERLAY_FONT_FAMILY}`
@@ -137,6 +137,16 @@ function drawThumb(ctx, x, y, ink) {
   ctx.lineWidth = 1
   ctx.strokeStyle = THUMB_BORDER
   ctx.stroke()
+}
+
+/** LIGHT / DARK toggle knob: a crisp square instead of the slider's round thumb. */
+function drawSquareThumb(ctx, x, y, ink) {
+  const size = 16
+  ctx.fillStyle = rgba(ink)
+  ctx.fillRect(x - size / 2, y - size / 2, size, size)
+  ctx.lineWidth = 1
+  ctx.strokeStyle = THUMB_BORDER
+  ctx.strokeRect(x - size / 2 + 0.5, y - size / 2 + 0.5, size - 1, size - 1)
 }
 
 function roundRect(ctx, x, y, w, h, r, fill) {

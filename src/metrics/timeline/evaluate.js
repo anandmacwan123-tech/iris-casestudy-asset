@@ -1,5 +1,5 @@
-import { clamp01, linear } from './easing.js'
-import { LOOP_SECONDS, SLIDER, TRACKS } from './tracks.js'
+import { clamp01, easeInOutCubic, linear } from './easing.js'
+import { LOOP_SECONDS, RING, SEGMENTS, SLIDER, TRACKS, WINDOW } from './tracks.js'
 
 /** Value of one keyframe track at `pct` (0–100). */
 export function sampleTrack(keys, pct) {
@@ -49,6 +49,21 @@ export function deriveSceneParams(s) {
   s.sliderFrac = s.sliderIsFocus >= 0.5 ? s.focusFrac : s.bloomFrac
   // Inside the window: Light look until the toggle moves to DARK.
   s.lightMix = 1 - clamp01(s.toggleFrac)
+
+  // The window IS the active ring: same centre, same radius (under its stroke),
+  // so it grows and shrinks with the ring instead of fading in afterwards.
+  let seg = SEGMENTS[0]
+  for (const g of SEGMENTS) if (s[`${g.id}RingSize`] > s[`${seg.id}RingSize`]) seg = g
+  const size = s[`${seg.id}RingSize`]
+  const open = clamp01((size - RING.size) / (WINDOW.radius * 2 - RING.size))
+  s.windowOpen = open
+  // Content appears as soon as the ring starts to grow (no light dots in the resting rings)
+  s.windowAlpha = clamp01(open / 0.08)
+  s.windowCX = WINDOW.centerX + seg.offset + s.carouselX - RING.size / 2 + s[`${seg.id}RingTx`] + size / 2
+  s.windowCY = RING.top + s[`${seg.id}RingTy`] + size / 2
+  s.windowR = Math.max(0, size / 2 - s[`${seg.id}RingBorder`] / 2)
+  // Blur outside the circle fades in gently as it opens
+  s.outsideBlurMix = easeInOutCubic(open)
   return s
 }
 

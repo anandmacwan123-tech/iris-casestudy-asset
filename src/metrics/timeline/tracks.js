@@ -9,6 +9,14 @@ import { EASE_FADE as F, EASE_IN_OUT as IO, EASE_MOVE as M, stepEnd as STEP } fr
  */
 export const LOOP_SECONDS = 19.15
 
+/**
+ * Playback is slower than the Figma prototype for a calmer, more elegant pace.
+ * All keyframes stay in Figma time; the controller and exporter scale real time.
+ */
+export const PLAYBACK_RATE = 0.6
+/** Real-time length of one loop (≈ 31.9s). */
+export const LOOP_DURATION = LOOP_SECONDS / PLAYBACK_RATE
+
 /** Figma frame the overlay is authored in (CSS px). */
 export const FRAME = { width: 768, height: 1024 }
 
