@@ -2,6 +2,7 @@ import { Suspense, useMemo } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { easeInOutCubic, lerp } from '../timeline/easing.js'
+import { containFov } from '../layout.js'
 import { CAMERA } from './config.js'
 import { Compositor } from './Compositor.jsx'
 import { IrisModel } from './IrisModel.jsx'
@@ -54,10 +55,16 @@ function ControllerTick({ controller }) {
 }
 
 const tmpTarget = new THREE.Vector3()
+const tmpBuffer = new THREE.Vector2()
 
-/** Rest framing (Figma) ↔ Bloom "centre stage" pose, driven by the Bloom ring. */
+/**
+ * Rest framing (Figma) ↔ Bloom "centre stage" pose, driven by the Bloom ring.
+ * The lens is contain-fitted to the drawing buffer, so any aspect ratio (and an
+ * export at any size) keeps the Figma framing whole.
+ */
 function CameraRig({ controller }) {
   const camera = useThree((s) => s.camera)
+  const gl = useThree((s) => s.gl)
   useFrame(() => {
     const k = easeInOutCubic(controller.state.bloomWeight)
     const a = CAMERA.rest
@@ -69,9 +76,12 @@ function CameraRig({ controller }) {
     )
     tmpTarget.set(lerp(a.target[0], b.target[0], k), lerp(a.target[1], b.target[1], k), lerp(a.target[2], b.target[2], k))
     camera.lookAt(tmpTarget)
-    const fov = lerp(a.fov, b.fov, k)
-    if (camera.fov !== fov) {
+    gl.getDrawingBufferSize(tmpBuffer)
+    const aspect = tmpBuffer.x / Math.max(1, tmpBuffer.y)
+    const fov = containFov(lerp(a.fov, b.fov, k), aspect)
+    if (camera.fov !== fov || camera.aspect !== aspect) {
       camera.fov = fov
+      camera.aspect = aspect
       camera.updateProjectionMatrix()
     }
     camera.updateMatrixWorld()

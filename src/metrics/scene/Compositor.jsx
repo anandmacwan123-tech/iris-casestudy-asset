@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { LUTImageLoader } from 'three/addons/loaders/LUTImageLoader.js'
-import { FRAME } from '../timeline/tracks.js'
+import { layoutFor } from '../layout.js'
 import { BLUR, FOCUS, REST_PORTAL, WINDOW_LOOK } from './config.js'
 import { COMPILED_LOOKS, applyLook } from './looks.js'
 
@@ -114,10 +114,12 @@ export function Compositor({ registry, controller, quality }) {
       gl.outputColorSpace = THREE.LinearSRGBColorSpace
 
       const needLight = s.windowAlpha > 0.002 && s.lightMix > 0.002
+      // Where the Figma composition sits in this frame (any aspect ratio)
+      const L = layoutFor(w, h)
 
       // ——— 1. Dark (base) pass + its blur pyramid ———
       renderLook(gl, scene, camera, registry, COMPILED_LOOKS.dark, res.dark)
-      const plan = pyramidPlan(h)
+      const plan = pyramidPlan(L.compHeight)
       const darkLevels = buildPyramid(gl, res, res.dark, res.darkPyr, plan, w, h)
 
       // ——— 2. Light pass (window only) ———
@@ -145,9 +147,11 @@ export function Compositor({ registry, controller, quality }) {
       u.uExposure.value = gl.toneMappingExposure
       u.uNear.value = camera.near
       u.uFar.value = camera.far
-      u.uRestCircle.value = REST_PORTAL.circle
-      u.uRestCenterY.value = REST_PORTAL.centerY
-      u.uRestFeather.value = REST_PORTAL.feather
+      // Rest portal is sized on the composition, not the (possibly taller) frame
+      const compK = L.compHeight / h
+      u.uRestCircle.value = REST_PORTAL.circle * compK
+      u.uRestCenterY.value = (L.oy + REST_PORTAL.centerY * L.compHeight) / h
+      u.uRestFeather.value = REST_PORTAL.feather * compK
       u.uRestLevel.value = REST_PORTAL.blurLevel
       u.uDof.value = s.focusWeight
       u.uFocusDist.value = focusDistance(s.focusLensFrac ?? s.focusFrac)
@@ -155,8 +159,10 @@ export function Compositor({ registry, controller, quality }) {
       u.uSharpPx.value = FOCUS.sharpPx
       u.uLevelRadiusPx.value = BLUR.levelRadiusPx
       u.uWindowOpacity.value = s.windowAlpha
-      u.uWindowCenter.value.set(s.windowCX / FRAME.width, 1 - s.windowCY / FRAME.height)
-      u.uWindowRadius.value = s.windowR / FRAME.height
+      // Ring travels up from the bottom edge; the window follows it exactly
+      const winCY = s.windowCY + L.bottom * (1 - (s.windowTravel ?? 1))
+      u.uWindowCenter.value.set((L.ox + s.windowCX * L.scale) / w, 1 - (L.oy + winCY * L.scale) / h)
+      u.uWindowRadius.value = (s.windowR * L.scale) / h
       // Crisp edge: ~1 plate pixel of anti-aliasing, hidden under the ring stroke
       u.uWindowFeather.value = WINDOW_LOOK.edgePx / h
       u.uOutsideLevel.value = WINDOW_LOOK.outsideBlurLevel * s.outsideBlurMix
@@ -246,11 +252,11 @@ function pyramidTargets(p) {
 }
 
 /**
- * Keep blur radii proportional to the frame: at 2× the reference height every
- * level goes one octave deeper; the fractional rest goes into the tap offset.
+ * Keep blur radii proportional to the composition: at 2× the reference height
+ * every level goes one octave deeper; the fractional rest goes into the tap offset.
  */
-function pyramidPlan(h) {
-  const shift = Math.log2(h / BLUR.referenceHeight)
+function pyramidPlan(compHeight) {
+  const shift = Math.log2(compHeight / BLUR.referenceHeight)
   const n = Math.round(shift)
   return { n, offset: BLUR.offset * 2 ** (shift - n) }
 }

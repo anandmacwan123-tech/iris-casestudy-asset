@@ -23,7 +23,7 @@ Outside the window, the same flower stays in its Dark look; the blur outside fad
 | Route | What |
 | --- | --- |
 | `/` | The animation |
-| `/record` | The animation plus a panel that exports one seamless loop as **MP4 / WebM** (presets from 768×1024 to 2160×2880, or a **custom size**, 24/30/60 fps). Rendering is frame-stepped and deterministic at high quality, so it runs slower than real time. Needs WebCodecs (Chrome / Edge / Safari 17+). |
+| `/record` | The animation plus a panel that exports one seamless loop as **MP4 / WebM** in any **aspect ratio** (3:4 Figma, 4:5, 9:16, 1:1, 4:3, 16:9 or free), at preset sizes or a **custom width × height**, 24/30/60 fps. The stage previews the chosen frame. Rendering is frame-stepped and deterministic at high quality, so it runs slower than real time. Needs WebCodecs (Chrome / Edge / Safari 17+). |
 | `/lab` | The original Glass Texture Lab (Leva controls). Docs: [`src/lab/README.md`](src/lab/README.md) |
 | `/lab/record` | The lab's record studio |
 
@@ -76,7 +76,8 @@ npm run cf:dev
 src/
   main.jsx                  /lab* → lab, everything else → metrics
   metrics/
-    MetricsApp.jsx          3:4 stage, overlay canvas, pointer + a11y controls
+    MetricsApp.jsx          stage (3:4, ?aspect=…, or the /record frame), overlay canvas, pointer + a11y controls
+    layout.js               fits the Figma composition into any frame (overlay, window, blur, lens)
     timeline/
       tracks.js             Figma keyframes (19.15 s), geometry, segments
       easing.js             CSS cubic-bezier solver + Figma easings
@@ -97,9 +98,18 @@ src/
 
 The Figma motion spec was transcribed keyframe-by-keyframe into `timeline/tracks.js`, including its cubic-bezier easings. Each frame is one pure function of time, so the live loop and the exported video match exactly, and every ambient motion (sway, environment drift) completes whole cycles per loop so exports loop seamlessly.
 
-### Export sizes
+### Aspect ratios and export sizes
 
-The frame is always the Figma 3:4. A custom width or height is snapped to a multiple of 6 × 8, so the height is a whole number and the overlay scales by exactly the same factor on both axes. The range is 240 to 4320 px wide. Everything is laid out in Figma units and scaled to the output, including type, ring strokes, the slider, the window edge, and every blur radius (the blur pyramid adds an octave each time the height doubles). As a result, a 600 px and a 1500 px export match once they are scaled to the same size.
+The 768 × 1024 Figma composition is contain-fitted and centred in any frame (`src/metrics/layout.js`), so nothing from the design is cropped:
+
+- The window circle, slider and toggle stay centred.
+- The rings and labels stay on the bottom edge. In frames taller than 3:4, a growing ring travels the extra distance up so it still lands exactly on the window.
+- The camera lens is contain-fitted too. Wider frames show more flower at the sides. Taller frames widen the lens just enough to keep the Figma framing, so more stem shows above and below.
+- Carousel neighbours that slide past the Figma frame's edge fade out instead of being clipped, so wide frames don't reveal them.
+
+Each side can be 240 to 4320 px, rounded to an even number for the video encoders. With a locked aspect, typing one side fills in the other. **Free** lets you set both. Everything is laid out in Figma units and scaled to the composition, including type, ring strokes, the slider, the window edge and every blur radius (the blur pyramid adds an octave each time the composition height doubles). As a result, a 600 px and a 1500 px export match once they are scaled to the same size.
+
+The live page stays 3:4 by default. Add `?aspect=16:9` (any `W:H`) or `?aspect=fill` (the whole window) to embed it in another shape.
 
 ### Fonts
 

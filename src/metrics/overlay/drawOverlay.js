@@ -6,6 +6,7 @@ const PAPER = [252, 252, 242] // #FCFCF2
 const INK = [41, 26, 43] // #291A2B
 const THUMB_BORDER = 'rgba(10, 8, 15, 0.54)'
 
+const clamp01 = (v) => Math.min(1, Math.max(0, v))
 const mixRgb = (a, b, k) => a.map((v, i) => Math.round(v + (b[i] - v) * k))
 const rgba = (c, a = 1) => `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${a})`
 
@@ -21,14 +22,16 @@ export function measureCapRatio(ctx) {
 }
 
 /**
- * Draw the Figma UI layer (rings, labels, sliders, toggle) for one state.
- * `scale` maps the 768×1024 Figma frame to the target canvas pixels.
- * Returns hit regions (frame px) for pointer interaction.
+ * Draw the Figma UI layer (rings, labels, sliders, toggle) for one state into a
+ * frame of any aspect ratio. `layout` comes from layoutFor(canvasW, canvasH):
+ * the 768 × 1024 composition is contain-fitted and centred, the rings and
+ * labels stay on the bottom edge. Returns hit regions in composition px.
  */
-export function drawOverlay(ctx, s, scale) {
+export function drawOverlay(ctx, s, layout) {
   const hits = { labels: [], slider: null, toggle: null }
+  const bottom = layout.bottom
   ctx.save()
-  ctx.setTransform(scale, 0, 0, scale, 0, 0)
+  ctx.setTransform(layout.scale, 0, 0, layout.scale, layout.ox, layout.oy)
   ctx.textBaseline = 'alphabetic'
 
   // Controls stay dark on the Light window; they only turn pale — smoothly, with
@@ -38,13 +41,19 @@ export function drawOverlay(ctx, s, scale) {
   // ——— Rings + labels (carousel) ———
   for (const seg of SEGMENTS) {
     const p = seg.id
-    const opacity = s[`${p}Opacity`]
     const cx = WINDOW.centerX + seg.offset + s.carouselX
+    // Figma clips the neighbours that slide past its frame edge; fade them out
+    // instead so wide frames don't reveal them.
+    const opacity = s[`${p}Opacity`] * carouselFade(cx - WINDOW.centerX)
 
     const size = s[`${p}RingSize`]
     const border = s[`${p}RingBorder`]
+    const ty = s[`${p}RingTy`]
+    // Resting rings sit on the bottom edge; a growing ring covers the extra room
+    // on its way up so it still lands exactly on the window.
+    const travel = clamp01(ty / RING.travelY)
     const left = cx - RING.size / 2 + s[`${p}RingTx`]
-    const top = RING.top + s[`${p}RingTy`]
+    const top = RING.top + ty + bottom * (1 - travel)
     const r = size / 2 - border / 2
     if (opacity > 0.001 && r > 0) {
       ctx.globalAlpha = opacity
@@ -57,7 +66,8 @@ export function drawOverlay(ctx, s, scale) {
 
     const labelScale = s[`${p}LabelScale`]
     const capH = LABEL.size * capRatio
-    const boxCenterY = LABEL.capTop + capH / 2 + s[`${p}LabelTy`]
+    const labelTop = LABEL.capTop + bottom
+    const boxCenterY = labelTop + capH / 2 + s[`${p}LabelTy`]
     ctx.save()
     ctx.globalAlpha = opacity
     ctx.fillStyle = rgba(PAPER)
@@ -70,13 +80,16 @@ export function drawOverlay(ctx, s, scale) {
     ctx.restore()
 
     // Generous hit box: label + ring above it
-    hits.labels.push({
-      id: seg.id,
-      x: cx - Math.max(w, 60) / 2 - 12,
-      y: RING.top - 14,
-      w: Math.max(w, 60) + 24,
-      h: LABEL.capTop + capH * labelScale + 18 - (RING.top - 14)
-    })
+    if (opacity > 0.05) {
+      const ringTop = RING.top + bottom
+      hits.labels.push({
+        id: seg.id,
+        x: cx - Math.max(w, 60) / 2 - 12,
+        y: ringTop - 14,
+        w: Math.max(w, 60) + 24,
+        h: labelTop + capH * labelScale + 18 - (ringTop - 14)
+      })
+    }
   }
 
   // ——— Focus / Bloom slider ———
@@ -127,6 +140,12 @@ export function drawOverlay(ctx, s, scale) {
 
   ctx.restore()
   return hits
+}
+
+/** Neighbours 210px off centre stay; ones sliding out to 420px fade away. */
+function carouselFade(dx) {
+  const u = clamp01((Math.abs(dx) - 300) / 110)
+  return 1 - u * u * (3 - 2 * u)
 }
 
 function drawThumb(ctx, x, y, ink) {

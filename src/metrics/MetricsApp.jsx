@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createController } from './timeline/controller.js'
 import { FRAME, SEGMENTS, SLIDER } from './timeline/tracks.js'
+import { layoutFor, toComposition } from './layout.js'
 import { drawOverlay, measureCapRatio, OVERLAY_FONT_FAMILY } from './overlay/drawOverlay.js'
 import { IrisCanvas } from './scene/IrisCanvas.jsx'
 import { CAMERA, QUALITY } from './scene/config.js'
@@ -8,7 +9,15 @@ import { CAMERA, QUALITY } from './scene/config.js'
 // The encoder (mediabunny) only ships to /record
 const RecordPanel = lazy(() => import('./record/RecordPanel.jsx').then((m) => ({ default: m.RecordPanel })))
 
-const ASPECT = FRAME.width / FRAME.height
+const FIGMA_ASPECT = FRAME.width / FRAME.height
+
+/** `?aspect=16:9` (any W:H) or `?aspect=fill` (the whole window). Default: the Figma 3:4. */
+function parseAspect(value) {
+  if (!value) return null
+  if (value === 'fill') return 'fill'
+  const [w, h] = value.split(/[:x×/]/).map(Number)
+  return w > 0 && h > 0 ? w / h : null
+}
 
 function readParams() {
   const p = new URLSearchParams(window.location.search)
@@ -23,18 +32,22 @@ function readParams() {
   }
   return {
     freezeAt: t != null && Number.isFinite(Number(t)) ? Number(t) : null,
-    debug: p.has('debug')
+    debug: p.has('debug'),
+    aspect: parseAspect(p.get('aspect'))
   }
 }
 
 const RECORD_PANEL_SPACE = 260 + 24
 
-function fitStage(padding, reserved = 0) {
-  const vw = window.innerWidth - padding * 2 - reserved
-  const vh = window.innerHeight - padding * 2
-  const w = Math.max(120, Math.min(vw, vh * ASPECT))
-  return { width: Math.round(w), height: Math.round(w / ASPECT) }
+function fitStage(padding, reserved, aspect) {
+  const vw = Math.max(120, window.innerWidth - padding * 2 - reserved)
+  const vh = Math.max(120, window.innerHeight - padding * 2)
+  if (aspect === 'fill') return { width: Math.round(vw), height: Math.round(vh) }
+  const w = Math.max(120, Math.min(vw, vh * aspect))
+  return { width: Math.round(w), height: Math.round(w / aspect) }
 }
+
+const panelSpace = (recordMode) => (recordMode && window.innerWidth > 720 ? RECORD_PANEL_SPACE : 0)
 
 const inside = (r, x, y) => r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h
 
@@ -45,8 +58,9 @@ export function MetricsApp({ recordMode = false }) {
     [params]
   )
   const padding = recordMode ? 24 : 0
-  const reserved = recordMode && window.innerWidth > 720 ? RECORD_PANEL_SPACE : 0
-  const [stage, setStage] = useState(() => fitStage(padding, reserved))
+  // Stage aspect: the Figma 3:4, ?aspect=…, or in /record the export's own frame
+  const [aspect, setAspect] = useState(() => (recordMode ? null : params.aspect) ?? FIGMA_ASPECT)
+  const [stage, setStage] = useState(() => fitStage(padding, panelSpace(recordMode), aspect))
   const [ready, setReady] = useState(false)
   const [quality, setQuality] = useState(QUALITY.live)
   const [fontReady, setFontReady] = useState(false)
@@ -57,11 +71,16 @@ export function MetricsApp({ recordMode = false }) {
   const qualityAppliedRef = useRef(null)
 
   useLayoutEffect(() => {
-    const onResize = () =>
-      setStage(fitStage(padding, recordMode && window.innerWidth > 720 ? RECORD_PANEL_SPACE : 0))
+    const onResize = () => setStage(fitStage(padding, panelSpace(recordMode), aspect))
+    onResize()
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
-  }, [padding, recordMode])
+  }, [padding, recordMode, aspect])
+
+  // /record previews exactly the frame that will be exported
+  const onFrameChange = useCallback(({ width, height }) => {
+    if (width > 0 && height > 0) setAspect(width / height)
+  }, [])
 
   // Overlay text is drawn on canvas — wait for the web font before measuring
   useEffect(() => {
@@ -97,7 +116,7 @@ export function MetricsApp({ recordMode = false }) {
     const ctx = c.getContext('2d')
     ctx.clearRect(0, 0, c.width, c.height)
     if (!fontReady) return
-    hitsRef.current = drawOverlay(ctx, controller.state, c.width / FRAME.width)
+    hitsRef.current = drawOverlay(ctx, controller.state, layoutFor(c.width, c.height))
   }, [controller, fontReady])
 
   useEffect(() => {
@@ -115,12 +134,10 @@ export function MetricsApp({ recordMode = false }) {
   const exitExportQuality = useCallback(() => setQuality(QUALITY.live), [])
 
   // ——— Pointer interaction on the overlay ———
+  // Pointer → Figma composition px (the same space the overlay's hits are in)
   const toFrame = (e) => {
     const r = overlayRef.current.getBoundingClientRect()
-    return {
-      x: ((e.clientX - r.left) / r.width) * FRAME.width,
-      y: ((e.clientY - r.top) / r.height) * FRAME.height
-    }
+    return toComposition(layoutFor(r.width, r.height), e.clientX - r.left, e.clientY - r.top)
   }
   const sliderFracAt = (x) => (x - SLIDER.left) / SLIDER.width
 
@@ -197,6 +214,7 @@ export function MetricsApp({ recordMode = false }) {
             getThree={() => threeRef.current?.get()}
             enterExportQuality={enterExportQuality}
             exitExportQuality={exitExportQuality}
+            onFrameChange={onFrameChange}
             ready={ready}
           />
         </Suspense>

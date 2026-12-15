@@ -8,29 +8,71 @@ import {
   getFirstEncodableVideoCodec
 } from 'mediabunny'
 import { drawOverlay } from '../overlay/drawOverlay.js'
-import { FRAME } from '../timeline/tracks.js'
+import { layoutFor } from '../layout.js'
 import { LOOP_DURATION, timelineAtReal } from '../timeline/timewarp.js'
 
-/** Preset output widths (the frame is always the Figma 3:4). */
-export const EXPORT_SIZES = [
-  { id: '768', label: '768 × 1024', width: 768 },
-  { id: '1080', label: '1080 × 1440', width: 1080 },
-  { id: '1536', label: '1536 × 2048', width: 1536 },
-  { id: '2160', label: '2160 × 2880', width: 2160 }
+/**
+ * Output aspect ratios. The Figma composition is contain-fitted into each one
+ * (see layout.js): nothing is cropped, the extra room shows more flower, the
+ * rings and labels stay on the bottom edge.
+ */
+export const ASPECTS = [
+  { id: '3:4', label: '3:4 · Figma frame', w: 3, h: 4, shortEdges: [768, 1080, 1536, 2160] },
+  { id: '4:5', label: '4:5 · Portrait post', w: 4, h: 5 },
+  { id: '9:16', label: '9:16 · Story / Reel', w: 9, h: 16 },
+  { id: '1:1', label: '1:1 · Square', w: 1, h: 1 },
+  { id: '4:3', label: '4:3 · Landscape', w: 4, h: 3 },
+  { id: '16:9', label: '16:9 · Widescreen', w: 16, h: 9 },
+  { id: 'free', label: 'Free · any width × height' }
 ]
 
-export const MIN_EXPORT_WIDTH = 240
-export const MAX_EXPORT_WIDTH = 4320
+const DEFAULT_SHORT_EDGES = [720, 1080, 1440, 2160]
+
+export const MIN_EXPORT_EDGE = 240
+export const MAX_EXPORT_EDGE = 4320
+
+const even = (v) => Math.max(2, Math.round(v / 2) * 2)
+const clampEdge = (v, fallback) => Math.min(MAX_EXPORT_EDGE, Math.max(MIN_EXPORT_EDGE, Number(v) || fallback))
+
+/** Frame size for an aspect given its short edge (both sides even). */
+export function sizeForShortEdge(aspect, shortEdge) {
+  return aspect.w <= aspect.h
+    ? { width: even(shortEdge), height: even((shortEdge * aspect.h) / aspect.w) }
+    : { width: even((shortEdge * aspect.w) / aspect.h), height: even(shortEdge) }
+}
+
+/** Preset sizes for an aspect ratio. */
+export function presetSizes(aspect) {
+  if (!aspect?.w) return []
+  return (aspect.shortEdges ?? DEFAULT_SHORT_EDGES).map((edge) => {
+    const size = sizeForShortEdge(aspect, edge)
+    return { id: `${size.width}x${size.height}`, label: `${size.width} × ${size.height}`, ...size }
+  })
+}
+
+/** The other side for a locked aspect when one side is typed in. */
+export function lockedSide(aspect, value, typed) {
+  const v = Number(value)
+  if (!(v > 0) || !aspect?.w) return null
+  return typed === 'width' ? Math.round((v * aspect.h) / aspect.w) : Math.round((v * aspect.w) / aspect.h)
+}
 
 /**
- * Snap a requested width to the 3:4 frame. Widths are multiples of 6 so the
- * height (4/3 of it) is a whole, even number — encoders need even sizes, and
- * the overlay then scales by exactly the same factor on both axes.
+ * Clamp and snap a requested size: each side within 240–4320 px and even
+ * (video encoders need even sizes). With a locked aspect the height follows the
+ * width so the ratio holds.
  */
-export function exportDimensions(requestedWidth) {
-  const clamped = Math.min(MAX_EXPORT_WIDTH, Math.max(MIN_EXPORT_WIDTH, Number(requestedWidth) || FRAME.width))
-  const width = Math.round(clamped / 6) * 6
-  return { width, height: (width / 3) * 4 }
+export function exportDimensions(requestedWidth, requestedHeight, aspect) {
+  let width = even(clampEdge(requestedWidth, 1080))
+  let height = even(clampEdge(requestedHeight, 1440))
+  if (aspect?.w) {
+    height = even((width * aspect.h) / aspect.w)
+    if (height > MAX_EXPORT_EDGE || height < MIN_EXPORT_EDGE) {
+      height = even(clampEdge(height, 1440))
+      width = even((height * aspect.w) / aspect.h)
+    }
+  }
+  return { width, height }
 }
 
 export const EXPORT_FORMATS = [
@@ -62,6 +104,7 @@ export async function exportLoop({
   enterExportQuality,
   exitExportQuality,
   width: requestedWidth = 1536,
+  height: requestedHeight = 2048,
   fps = 30,
   format = 'mp4',
   maxFrames = 0,
@@ -69,9 +112,9 @@ export async function exportLoop({
   shouldCancel
 }) {
   const { gl } = three
-  const { width, height } = exportDimensions(requestedWidth)
+  const { width, height } = exportDimensions(requestedWidth, requestedHeight)
   const maxGpu = Math.min(gl.capabilities.maxTextureSize, gl.getContext().getParameter(gl.getContext().MAX_RENDERBUFFER_SIZE))
-  if (height > maxGpu) throw new Error(`${width} × ${height} is larger than this GPU can render (max ${maxGpu}px).`)
+  if (Math.max(width, height) > maxGpu) throw new Error(`${width} × ${height} is larger than this GPU can render (max ${maxGpu}px).`)
 
   const prevDpr = gl.getPixelRatio()
   const prevSize = { width: three.size.width, height: three.size.height }
@@ -87,6 +130,7 @@ export async function exportLoop({
   frameCanvas.width = width
   frameCanvas.height = height
   const ctx = frameCanvas.getContext('2d')
+  const layout = layoutFor(width, height)
 
   const outFormat = format === 'webm' ? new WebMOutputFormat() : new Mp4OutputFormat({ fastStart: 'in-memory' })
   const output = new Output({ format: outFormat, target: new BufferTarget() })
@@ -129,7 +173,7 @@ export async function exportLoop({
 
       ctx.clearRect(0, 0, width, height)
       ctx.drawImage(gl.domElement, 0, 0, width, height)
-      drawOverlay(ctx, controller.state, width / FRAME.width)
+      drawOverlay(ctx, controller.state, layout)
 
       await source.add(t, 1 / fps)
       onProgress?.((i + 1) / total)

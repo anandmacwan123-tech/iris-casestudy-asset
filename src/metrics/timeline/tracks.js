@@ -36,6 +36,8 @@ const windowKeys = (lo, hi) => [
   [100, lo]
 ]
 
+const RING_TRAVEL_Y = -748.791
+
 /** Grow/shrink keys shared by a ring's size, border and translate. */
 const ringGrowKeys = (a, b, c, d, lo, hi) => [
   [0, lo],
@@ -106,19 +108,19 @@ export const TRACKS = {
   focusRingSize: ringGrowKeys(8.407, 14.58, 30.757, 35.248, 20, 766),
   focusRingBorder: ringGrowKeys(8.407, 14.58, 30.757, 35.248, 0.5, 1.65),
   focusRingTx: ringGrowKeys(8.407, 14.58, 30.757, 35.248, 0, -373),
-  focusRingTy: ringGrowKeys(8.407, 14.58, 30.757, 35.248, 0, -748.791),
+  focusRingTy: ringGrowKeys(8.407, 14.58, 30.757, 35.248, 0, RING_TRAVEL_Y),
   focusOpacity: OPACITY_FOCUS,
 
   bloomRingSize: ringGrowKeys(37.107, 43.556, 59.535, 64.282, 20, 766),
   bloomRingBorder: ringGrowKeys(37.107, 43.556, 59.535, 64.282, 0.5, 1.65),
   bloomRingTx: ringGrowKeys(37.107, 43.556, 59.535, 64.282, 0, -373),
-  bloomRingTy: ringGrowKeys(37.107, 43.556, 59.535, 64.282, 0, -748.791),
+  bloomRingTy: ringGrowKeys(37.107, 43.556, 59.535, 64.282, 0, RING_TRAVEL_Y),
   bloomOpacity: OPACITY_BLOOM,
 
   colourRingSize: ringGrowKeys(66.36, 73.034, 90.397, 94.517, 20, 766),
   colourRingBorder: ringGrowKeys(66.36, 73.034, 90.397, 94.517, 0.5, 1.65),
   colourRingTx: ringGrowKeys(66.36, 73.034, 90.397, 94.517, 0, -373),
-  colourRingTy: ringGrowKeys(66.36, 73.034, 90.397, 94.517, 0, -748.791),
+  colourRingTy: ringGrowKeys(66.36, 73.034, 90.397, 94.517, 0, RING_TRAVEL_Y),
   colourOpacity: OPACITY_COLOUR,
 
   // Labels (40:1803 FOCUS / 40:1801 BLOOM / 40:1802 COLOUR): 17px → 34px.
@@ -203,7 +205,8 @@ export const TRACKS = {
 /** Slider geometry in frame px. */
 export const SLIDER = { left: 95, centerY: 512, width: 578, thumbOffset: 112 }
 export const TOGGLE = { trackLeft: 359, width: 50, lightLeft: 209, darkLeft: 513, labelCapTop: 507 }
-export const RING = { top: 877.79, size: 20 }
+/** Rings rest at `top`; a growing ring travels `travelY` up to the window. */
+export const RING = { top: 877.79, size: 20, travelY: RING_TRAVEL_Y }
 export const LABEL = { capTop: 945.17, size: 17 }
 export const WINDOW = { centerX: 384, centerY: 512, radius: 383 }
 

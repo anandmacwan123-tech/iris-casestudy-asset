@@ -68,6 +68,9 @@ export function deriveSceneParams(s) {
   s.windowCX = WINDOW.centerX + seg.offset + s.carouselX - RING.size / 2 + s[`${seg.id}RingTx`] + size / 2
   s.windowCY = RING.top + s[`${seg.id}RingTy`] + size / 2
   s.windowR = Math.max(0, size / 2 - s[`${seg.id}RingBorder`] / 2)
+  // How far the ring has travelled from its resting row up to the window (0–1).
+  // Frames taller than 3:4 add their extra bottom room × (1 − this) to windowCY.
+  s.windowTravel = clamp01(s[`${seg.id}RingTy`] / RING.travelY)
   // Blur outside the circle fades in gently as it opens
   s.outsideBlurMix = easeInOutCubic(open)
   return s

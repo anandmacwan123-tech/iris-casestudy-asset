@@ -1,20 +1,32 @@
-import { useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { LOOP_DURATION } from '../timeline/timewarp.js'
 import {
+  ASPECTS,
   EXPORT_FORMATS,
-  EXPORT_SIZES,
-  MAX_EXPORT_WIDTH,
-  MIN_EXPORT_WIDTH,
+  MAX_EXPORT_EDGE,
+  MIN_EXPORT_EDGE,
   canExportVideo,
   exportDimensions,
-  exportLoop
+  exportLoop,
+  lockedSide,
+  presetSizes
 } from './exportLoop.js'
 
+/** Starting size for each aspect: 1536 × 2048 for the Figma frame, else a 1080 short edge. */
+const defaultPresetId = (aspect) => {
+  const presets = presetSizes(aspect)
+  return (aspect.id === '3:4' ? presets[2] : presets.find((p) => Math.min(p.width, p.height) === 1080))?.id ?? 'custom'
+}
+
 /** /record — export one seamless loop of the animation as a video file. */
-export function RecordPanel({ controller, getThree, enterExportQuality, exitExportQuality, ready }) {
+export function RecordPanel({ controller, getThree, enterExportQuality, exitExportQuality, onFrameChange, ready }) {
   const [format, setFormat] = useState('mp4')
-  const [sizeId, setSizeId] = useState('1536')
-  // Custom size: free text while typing, snapped to the 3:4 frame on blur / record
+  const [aspectId, setAspectId] = useState('3:4')
+  const aspect = ASPECTS.find((a) => a.id === aspectId) ?? ASPECTS[0]
+  const locked = aspect.w ? aspect : null
+  const presets = useMemo(() => presetSizes(aspect), [aspect])
+  const [sizeId, setSizeId] = useState(() => defaultPresetId(ASPECTS[0]))
+  // Custom size: free text while typing, snapped (even, 240–4320, aspect) on blur / record
   const [customW, setCustomW] = useState('1200')
   const [customH, setCustomH] = useState('1600')
   const [fps, setFps] = useState(30)
@@ -24,22 +36,53 @@ export function RecordPanel({ controller, getThree, enterExportQuality, exitExpo
   const supported = canExportVideo()
   const busy = progress != null
 
-  const preset = EXPORT_SIZES.find((s) => s.id === sizeId)
-  const outSize = preset ? exportDimensions(preset.width) : exportDimensions(customW)
+  const preset = presets.find((p) => p.id === sizeId)
+  const outSize = preset
+    ? { width: preset.width, height: preset.height }
+    : exportDimensions(customW, customH, locked)
 
-  // Width and height stay locked to 3:4 — the UI is laid out on the Figma frame
+  // The stage previews exactly this frame
+  useEffect(() => {
+    onFrameChange?.(outSize)
+  }, [onFrameChange, outSize.width, outSize.height]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const onAspect = (id) => {
+    const next = ASPECTS.find((a) => a.id === id) ?? ASPECTS[0]
+    setAspectId(next.id)
+    if (!next.w) {
+      // Free: start from the current frame and edit both sides
+      setCustomW(String(outSize.width))
+      setCustomH(String(outSize.height))
+      setSizeId('custom')
+    } else if (sizeId === 'custom') {
+      const h = lockedSide(next, customW, 'width')
+      if (h) setCustomH(String(h))
+    } else {
+      setSizeId(defaultPresetId(next))
+    }
+  }
+
+  const onSize = (id) => {
+    if (id === 'custom') {
+      setCustomW(String(outSize.width))
+      setCustomH(String(outSize.height))
+    }
+    setSizeId(id)
+  }
+
+  // With a locked aspect, typing one side fills in the other
   const onCustomW = (v) => {
     setCustomW(v)
-    const w = Number(v)
-    if (w > 0) setCustomH(String(Math.round((w * 4) / 3)))
+    const h = lockedSide(locked, v, 'width')
+    if (h) setCustomH(String(h))
   }
   const onCustomH = (v) => {
     setCustomH(v)
-    const h = Number(v)
-    if (h > 0) setCustomW(String(Math.round((h * 3) / 4)))
+    const w = lockedSide(locked, v, 'height')
+    if (w) setCustomW(String(w))
   }
   const snapCustom = () => {
-    const d = exportDimensions(customW)
+    const d = exportDimensions(customW, customH, locked)
     setCustomW(String(d.width))
     setCustomH(String(d.height))
   }
@@ -57,6 +100,7 @@ export function RecordPanel({ controller, getThree, enterExportQuality, exitExpo
         enterExportQuality,
         exitExportQuality,
         width: outSize.width,
+        height: outSize.height,
         fps,
         format,
         onProgress: setProgress,
@@ -91,11 +135,22 @@ export function RecordPanel({ controller, getThree, enterExportQuality, exitExpo
       </label>
 
       <label>
+        Aspect ratio
+        <select value={aspectId} onChange={(e) => onAspect(e.target.value)} disabled={busy}>
+          {ASPECTS.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.label}
+            </option>
+          ))}
+        </select>
+      </label>
+
+      <label>
         Size
-        <select value={sizeId} onChange={(e) => setSizeId(e.target.value)} disabled={busy}>
-          {EXPORT_SIZES.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.label}
+        <select value={sizeId} onChange={(e) => onSize(e.target.value)} disabled={busy || !locked}>
+          {presets.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.label}
             </option>
           ))}
           <option value="custom">Custom…</option>
@@ -109,9 +164,9 @@ export function RecordPanel({ controller, getThree, enterExportQuality, exitExpo
             <input
               type="number"
               inputMode="numeric"
-              min={MIN_EXPORT_WIDTH}
-              max={MAX_EXPORT_WIDTH}
-              step={6}
+              min={MIN_EXPORT_EDGE}
+              max={MAX_EXPORT_EDGE}
+              step={2}
               value={customW}
               onChange={(e) => onCustomW(e.target.value)}
               onBlur={snapCustom}
@@ -124,20 +179,23 @@ export function RecordPanel({ controller, getThree, enterExportQuality, exitExpo
             <input
               type="number"
               inputMode="numeric"
-              min={Math.round((MIN_EXPORT_WIDTH * 4) / 3)}
-              max={Math.round((MAX_EXPORT_WIDTH * 4) / 3)}
-              step={8}
+              min={MIN_EXPORT_EDGE}
+              max={MAX_EXPORT_EDGE}
+              step={2}
               value={customH}
               onChange={(e) => onCustomH(e.target.value)}
               onBlur={snapCustom}
               disabled={busy}
             />
           </label>
-          <p className="record-panel__hint">
-            Locked to 3:4. Exports at {outSize.width} × {outSize.height}; type, blur and lines scale with it.
-          </p>
         </div>
       )}
+
+      <p className="record-panel__hint">
+        Exports at {outSize.width} × {outSize.height}
+        {locked ? ` (${aspect.id})` : ''}. The Figma frame is fitted whole inside it; extra room shows more of the
+        flower, and the rings and labels stay on the bottom edge. Type, blur and lines scale with the frame.
+      </p>
 
       <label>
         Frame rate
