@@ -3,19 +3,20 @@ import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { LUTImageLoader } from 'three/addons/loaders/LUTImageLoader.js'
 import { FRAME } from '../timeline/tracks.js'
-import { BLUR_AMOUNT, FLOWER_BOUNDS, FOCUS, REST_PORTAL, WINDOW_LOOK } from './config.js'
+import { BLUR, FOCUS, REST_PORTAL, WINDOW_LOOK } from './config.js'
 import { COMPILED_LOOKS, applyLook } from './looks.js'
 
 const LUT_URL = '/luts/iris-cgi-lut-coral.png'
-const KAWASE_LEVELS = 4
+/** Deepest Kawase downsample (covers BLUR.levels plus ~3 octaves of output size). */
+const MAX_DOWN = 8
 
 /**
  * Owns the frame (lab FocusPortal, extended):
  *  1. Dark pass  — hide-self refraction captures + scene → linear plate (+ depth)
  *  2. Light pass — same flower in the Light look, only while the window is open
- *  3. Dual-Kawase blur plate for each pass
- *  4. Composite — rest focus portal, depth-of-field, feathered Light window,
- *     soft outside blur → ACES + sRGB
+ *  3. Blur pyramid per pass (dual Kawase, BLUR.levels radii, resolution-proportional)
+ *  4. Composite — thin-lens depth of field, crisp Light window that grows with
+ *     the ring, blur outside it growing in → ACES + sRGB
  *  5. Upscale to canvas + LUT grade
  */
 export function Compositor({ registry, controller, quality }) {
@@ -29,8 +30,8 @@ export function Compositor({ registry, controller, quality }) {
     return {
       dark,
       light,
-      darkMips: Array.from({ length: KAWASE_LEVELS }, () => makeLinearTarget(false)),
-      lightMips: Array.from({ length: KAWASE_LEVELS }, () => makeLinearTarget(false)),
+      darkPyr: makePyramid(),
+      lightPyr: makePyramid(),
       composite: makeDisplayTarget(),
       present: makeDisplayTarget(),
       kawaseDown: createKawaseDownMaterial(),
@@ -42,9 +43,7 @@ export function Compositor({ registry, controller, quality }) {
       scratch: {
         css: new THREE.Vector2(),
         db: new THREE.Vector2(),
-        viewport: new THREE.Vector4(),
-        box: null,
-        corners: Array.from({ length: 8 }, () => new THREE.Vector3())
+        viewport: new THREE.Vector4()
       },
       lutReady: false
     }
@@ -71,7 +70,8 @@ export function Compositor({ registry, controller, quality }) {
 
   useEffect(
     () => () => {
-      for (const rt of [res.dark, res.light, ...res.darkMips, ...res.lightMips, res.composite, res.present]) rt.dispose()
+      for (const rt of [res.dark, res.light, ...pyramidTargets(res.darkPyr), ...pyramidTargets(res.lightPyr), res.composite, res.present])
+        rt.dispose()
       for (const m of [res.kawaseDown, res.kawaseUp, res.compositeMat, res.copyMat, res.lutMat]) m.dispose()
       res.fs.geo.dispose()
     },
@@ -104,7 +104,6 @@ export function Compositor({ registry, controller, quality }) {
       resize(res.dark, w, h)
       resize(res.composite, w, h)
       resize(res.present, canvasW, canvasH)
-      res.darkMips.forEach((rt, i) => resize(rt, Math.max(2, w >> (i + 1)), Math.max(2, h >> (i + 1))))
 
       const fw = Math.max(32, Math.floor(w * q.fboScale))
       const fh = Math.max(32, Math.floor(h * q.fboScale))
@@ -116,36 +115,31 @@ export function Compositor({ registry, controller, quality }) {
 
       const needLight = s.windowAlpha > 0.002 && s.lightMix > 0.002
 
-      // ——— 1. Dark (base) pass ———
+      // ——— 1. Dark (base) pass + its blur pyramid ———
       renderLook(gl, scene, camera, registry, COMPILED_LOOKS.dark, res.dark)
-      const blurLevels = Math.max(1, Math.min(KAWASE_LEVELS, Math.round(BLUR_AMOUNT + 1)))
-      const offset = 0.85 + BLUR_AMOUNT * 0.35
-      const darkSoft = kawase(gl, res, res.dark, res.darkMips, blurLevels, offset)
+      const plan = pyramidPlan(h)
+      const darkLevels = buildPyramid(gl, res, res.dark, res.darkPyr, plan, w, h)
 
       // ——— 2. Light pass (window only) ———
       let lightSharp = res.dark.texture
-      let lightSoft = darkSoft
+      let lightLevels = darkLevels
       if (needLight) {
         resize(res.light, w, h)
-        res.lightMips.forEach((rt, i) => resize(rt, Math.max(2, w >> (i + 1)), Math.max(2, h >> (i + 1))))
         renderLook(gl, scene, camera, registry, COMPILED_LOOKS.light, res.light)
         lightSharp = res.light.texture
-        lightSoft = kawase(gl, res, res.light, res.lightMips, blurLevels, offset)
+        lightLevels = buildPyramid(gl, res, res.light, res.lightPyr, plan, w, h)
+        // Leave the scene in its base look (e.g. for anything rendering outside this loop)
+        applyLook(COMPILED_LOOKS.dark, registry, scene)
       }
-      // Leave the scene in its base look (e.g. for anything rendering outside this loop)
-      if (needLight) applyLook(COMPILED_LOOKS.dark, registry, scene)
 
-      // ——— 3. Depth of field band through the flower ———
-      const span = flowerDepthSpan(registry, camera, scratch)
-      const focusDist = span ? span.near + (span.far - span.near) * lerpFocus(s.focusFrac) : 9
-      const focusRange = span ? Math.max(0.05, (span.far - span.near) * FOCUS.rangeFrac) : 1
-
-      // ——— 4. Composite ———
+      // ——— 3. Composite ———
       const u = res.compositeMat.uniforms
       u.tSharp.value = res.dark.texture
-      u.tBlur.value = darkSoft
       u.tLightSharp.value = lightSharp
-      u.tLightBlur.value = lightSoft
+      for (let i = 0; i < BLUR.levels; i++) {
+        u[`tD${i + 1}`].value = darkLevels[i]
+        u[`tL${i + 1}`].value = lightLevels[i]
+      }
       u.tDepth.value = res.dark.depthTexture
       u.uAspect.value = w / Math.max(1, h)
       u.uExposure.value = gl.toneMappingExposure
@@ -154,16 +148,18 @@ export function Compositor({ registry, controller, quality }) {
       u.uRestCircle.value = REST_PORTAL.circle
       u.uRestCenterY.value = REST_PORTAL.centerY
       u.uRestFeather.value = REST_PORTAL.feather
-      u.uRestAmount.value = REST_PORTAL.amount
+      u.uRestLevel.value = REST_PORTAL.blurLevel
       u.uDof.value = s.focusWeight
-      u.uFocusDist.value = focusDist
-      u.uFocusRange.value = focusRange
+      u.uFocusDist.value = focusDistance(s.focusLensFrac ?? s.focusFrac)
+      u.uMaxBlurPx.value = FOCUS.maxBlurPx
+      u.uSharpPx.value = FOCUS.sharpPx
+      u.uLevelRadiusPx.value = BLUR.levelRadiusPx
       u.uWindowOpacity.value = s.windowAlpha
       u.uWindowCenter.value.set(s.windowCX / FRAME.width, 1 - s.windowCY / FRAME.height)
       u.uWindowRadius.value = s.windowR / FRAME.height
       // Crisp edge: ~1 plate pixel of anti-aliasing, hidden under the ring stroke
       u.uWindowFeather.value = WINDOW_LOOK.edgePx / h
-      u.uOutsideBlur.value = WINDOW_LOOK.outsideBlur * s.outsideBlurMix
+      u.uOutsideLevel.value = WINDOW_LOOK.outsideBlurLevel * s.outsideBlurMix
       u.uLightMix.value = needLight ? s.lightMix : 0
 
       gl.setRenderTarget(res.composite)
@@ -202,10 +198,14 @@ export function Compositor({ registry, controller, quality }) {
   return null
 }
 
-function lerpFocus(frac) {
-  // Slider 112/578 → 465/578 sweeps the focus plane from near petal to far stem
-  const u = (frac - 112 / 578) / ((465 - 112) / 578)
-  return FOCUS.nearFrac + (FOCUS.farFrac - FOCUS.nearFrac) * Math.min(1.2, Math.max(-0.2, u))
+/**
+ * Slider → focal distance. Interpolated in dioptres (1/d), like a lens focus
+ * ring: the near end gets finer control, where depth changes fastest.
+ */
+function focusDistance(frac) {
+  const u = Math.min(1.15, Math.max(-0.15, (frac - 112 / 578) / ((465 - 112) / 578)))
+  const inv = 1 / FOCUS.nearDist + (1 / FOCUS.farDist - 1 / FOCUS.nearDist) * u
+  return 1 / Math.max(1e-3, inv)
 }
 
 /** Hide-self captures for every glass mesh, then the full scene, in one look. */
@@ -229,38 +229,62 @@ function renderLook(gl, scene, camera, registry, look, target) {
   gl.render(scene, camera)
 }
 
-/** Near/far camera distance of the flower's bounding box (for the focus plane). */
-function flowerDepthSpan(registry, camera, scratch) {
-  if (registry.glass.size === 0) return null
-  const { min, max } = FLOWER_BOUNDS
-  let near = Infinity
-  let far = -Infinity
-  let i = 0
-  for (const x of [min.x, max.x])
-    for (const y of [min.y, max.y])
-      for (const z of [min.z, max.z]) {
-        const v = scratch.corners[i++].set(x, y, z).applyMatrix4(camera.matrixWorldInverse)
-        const d = -v.z
-        if (d < near) near = d
-        if (d > far) far = d
-      }
-  return { near: Math.max(camera.near, near), far }
-}
-
 function resize(rt, w, h) {
   if (rt.width !== w || rt.height !== h) rt.setSize(w, h)
 }
 
-function kawase(gl, res, src, mips, levels, offset) {
+function makePyramid() {
+  return {
+    down: Array.from({ length: MAX_DOWN }, () => makeLinearTarget(false)),
+    scratch: Array.from({ length: MAX_DOWN }, () => makeLinearTarget(false)),
+    final: Array.from({ length: BLUR.levels + 1 }, () => makeLinearTarget(false))
+  }
+}
+
+function pyramidTargets(p) {
+  return [...p.down, ...p.scratch, ...p.final]
+}
+
+/**
+ * Keep blur radii proportional to the frame: at 2× the reference height every
+ * level goes one octave deeper; the fractional rest goes into the tap offset.
+ */
+function pyramidPlan(h) {
+  const shift = Math.log2(h / BLUR.referenceHeight)
+  const n = Math.round(shift)
+  return { n, offset: BLUR.offset * 2 ** (shift - n) }
+}
+
+/**
+ * Dual-Kawase pyramid: one shared downsample chain, then level j is upsampled
+ * from depth j (+ the resolution shift) back to half resolution. Returns
+ * BLUR.levels textures of increasing blur radius (radius ≈ levelRadiusPx·2^j − …).
+ */
+function buildPyramid(gl, res, src, set, plan, w, h) {
+  const deepest = Math.max(0, Math.min(MAX_DOWN, BLUR.levels + plan.n))
   let from = src
-  for (let i = 0; i < levels; i++) {
-    blit(gl, res.fs, res.kawaseDown, from.texture, mips[i], from, offset)
-    from = mips[i]
+  for (let i = 0; i < deepest; i++) {
+    resize(set.down[i], Math.max(2, w >> (i + 1)), Math.max(2, h >> (i + 1)))
+    blit(gl, res.fs, res.kawaseDown, from.texture, set.down[i], from, plan.offset)
+    from = set.down[i]
   }
-  for (let i = levels - 1; i > 0; i--) {
-    blit(gl, res.fs, res.kawaseUp, mips[i].texture, mips[i - 1], mips[i], offset)
+  const out = []
+  for (let j = 1; j <= BLUR.levels; j++) {
+    const k = Math.max(0, Math.min(deepest, j + plan.n))
+    if (k === 0) {
+      out.push(src.texture)
+      continue
+    }
+    let f = set.down[k - 1]
+    for (let i = k - 2; i >= 0; i--) {
+      const target = i === 0 ? set.final[j] : set.scratch[i]
+      resize(target, set.down[i].width, set.down[i].height)
+      blit(gl, res.fs, res.kawaseUp, f.texture, target, f, plan.offset)
+      f = target
+    }
+    out.push(f.texture)
   }
-  return mips[0].texture
+  return out
 }
 
 function blit(gl, fs, material, input, output, inputRt, offset) {
@@ -440,12 +464,16 @@ function createLutMaterial() {
 }
 
 function createCompositeMaterial() {
+  const levelUniforms = {}
+  for (let i = 1; i <= BLUR.levels; i++) {
+    levelUniforms[`tD${i}`] = { value: null }
+    levelUniforms[`tL${i}`] = { value: null }
+  }
   return new THREE.RawShaderMaterial({
     uniforms: {
       tSharp: { value: null },
-      tBlur: { value: null },
       tLightSharp: { value: null },
-      tLightBlur: { value: null },
+      ...levelUniforms,
       tDepth: { value: null },
       uAspect: { value: 1 },
       uExposure: { value: 1 },
@@ -454,24 +482,32 @@ function createCompositeMaterial() {
       uRestCircle: { value: 0.5 },
       uRestCenterY: { value: 0.5 },
       uRestFeather: { value: 0.33 },
-      uRestAmount: { value: 1 },
+      uRestLevel: { value: 1.8 },
       uDof: { value: 0 },
-      uFocusDist: { value: 9 },
-      uFocusRange: { value: 1 },
+      uFocusDist: { value: 3 },
+      uMaxBlurPx: { value: 16 },
+      uSharpPx: { value: 0.6 },
+      uLevelRadiusPx: { value: 1.5 },
       uWindowOpacity: { value: 0 },
       uWindowCenter: { value: new THREE.Vector2(0.5, 0.5) },
       uWindowRadius: { value: 0.374 },
-      uWindowFeather: { value: 0.04 },
-      uOutsideBlur: { value: 0.5 },
+      uWindowFeather: { value: 0.001 },
+      uOutsideLevel: { value: 0 },
       uLightMix: { value: 0 }
     },
     vertexShader: FS_VERTEX,
     fragmentShader: /* glsl */ `
       precision highp float;
       uniform sampler2D tSharp;
-      uniform sampler2D tBlur;
+      uniform sampler2D tD1;
+      uniform sampler2D tD2;
+      uniform sampler2D tD3;
+      uniform sampler2D tD4;
       uniform sampler2D tLightSharp;
-      uniform sampler2D tLightBlur;
+      uniform sampler2D tL1;
+      uniform sampler2D tL2;
+      uniform sampler2D tL3;
+      uniform sampler2D tL4;
       uniform sampler2D tDepth;
       uniform float uAspect;
       uniform float uExposure;
@@ -480,15 +516,17 @@ function createCompositeMaterial() {
       uniform float uRestCircle;
       uniform float uRestCenterY;
       uniform float uRestFeather;
-      uniform float uRestAmount;
+      uniform float uRestLevel;
       uniform float uDof;
       uniform float uFocusDist;
-      uniform float uFocusRange;
+      uniform float uMaxBlurPx;
+      uniform float uSharpPx;
+      uniform float uLevelRadiusPx;
       uniform float uWindowOpacity;
       uniform vec2 uWindowCenter;
       uniform float uWindowRadius;
       uniform float uWindowFeather;
-      uniform float uOutsideBlur;
+      uniform float uOutsideLevel;
       uniform float uLightMix;
       varying vec2 vUv;
 
@@ -509,35 +547,47 @@ function createCompositeMaterial() {
         return 2.0 * uNear * uFar / (uFar + uNear - z * (uFar - uNear));
       }
 
-      void main() {
-        vec3 sharpCol = texture2D(tSharp, vUv).rgb;
-        vec3 softCol = texture2D(tBlur, vUv).rgb;
+      // Continuous blur: level 0 = sharp, level n ≈ radius levelRadiusPx·(2ⁿ − 1)
+      vec3 pyramid(vec3 c0, vec3 c1, vec3 c2, vec3 c3, vec3 c4, float level) {
+        vec3 c = mix(c0, c1, clamp(level, 0.0, 1.0));
+        c = mix(c, c2, clamp(level - 1.0, 0.0, 1.0));
+        c = mix(c, c3, clamp(level - 2.0, 0.0, 1.0));
+        return mix(c, c4, clamp(level - 3.0, 0.0, 1.0));
+      }
 
-        // Lab's resting focus portal — sharp centre, soft edges
+      void main() {
+        vec3 d0 = texture2D(tSharp, vUv).rgb;
+        vec3 d1 = texture2D(tD1, vUv).rgb;
+        vec3 d2 = texture2D(tD2, vUv).rgb;
+        vec3 d3 = texture2D(tD3, vUv).rgb;
+        vec3 d4 = texture2D(tD4, vUv).rgb;
+
+        // Thin-lens circle of confusion: radius ∝ |d − focus| / d
+        float dist = viewDistance(texture2D(tDepth, vUv).r);
+        float cocPx = max(0.0, uMaxBlurPx * abs(dist - uFocusDist) / max(dist, 1e-3) - uSharpPx);
+        float dofLevel = uDof * log2(1.0 + cocPx / uLevelRadiusPx);
+
+        // Lab's resting focus portal — sharp centre, soft edges (hands over to the lens)
         vec2 q = vUv - vec2(0.5, uRestCenterY);
         q.x *= uAspect;
-        float rest = smoothstep(max(0.0, uRestCircle - uRestFeather), uRestCircle, length(q)) * uRestAmount;
+        float rest = smoothstep(max(0.0, uRestCircle - uRestFeather), uRestCircle, length(q));
 
-        // Depth of field — circle of confusion around the focus plane
-        float dist = viewDistance(texture2D(tDepth, vUv).r);
-        float coc = smoothstep(0.0, 1.0, clamp(abs(dist - uFocusDist) / uFocusRange, 0.0, 1.0)) * uDof;
-
-        // Magnifying-glass window — feathered edge, fades in with the ring
+        // Window = the active ring: crisp edge, grows and shrinks with it
         vec2 p = vUv - uWindowCenter;
         p.x *= uAspect;
         float inside = 1.0 - smoothstep(uWindowRadius - uWindowFeather, uWindowRadius, length(p));
         float win = inside * uWindowOpacity;
 
-        // Outside the window: base look, blur fading in as the circle opens
-        float outsideSoft = max(rest * (1.0 - uDof), uOutsideBlur);
-        vec3 outsideCol = mix(sharpCol, softCol, outsideSoft);
+        // Outside: the base look, blur growing in as the circle opens
+        float outsideLevel = max(max(rest * uRestLevel * (1.0 - uDof), uOutsideLevel), dofLevel);
+        vec3 outsideCol = pyramid(d0, d1, d2, d3, d4, outsideLevel);
 
-        // Inside: the same flower, in the Light look (or base look once toggled to DARK)
-        vec3 baseInside = mix(sharpCol, softCol, coc);
-        vec3 lightInside = mix(texture2D(tLightSharp, vUv).rgb, texture2D(tLightBlur, vUv).rgb, coc);
-        // Focus: whatever sits on the focal plane comes through vivid and crisp;
-        // everything off it dissolves into the pale Light filter
-        lightInside = mix(lightInside, sharpCol, (1.0 - coc) * uDof * 0.9);
+        // Inside: the Light look (or base look once toggled to DARK), seen through the lens
+        vec3 baseInside = pyramid(d0, d1, d2, d3, d4, dofLevel);
+        vec3 lightInside = pyramid(
+          texture2D(tLightSharp, vUv).rgb, texture2D(tL1, vUv).rgb, texture2D(tL2, vUv).rgb,
+          texture2D(tL3, vUv).rgb, texture2D(tL4, vUv).rgb, dofLevel
+        );
         vec3 insideCol = mix(baseInside, lightInside, uLightMix);
 
         vec3 color = mix(outsideCol, insideCol, win);

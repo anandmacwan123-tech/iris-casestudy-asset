@@ -21,41 +21,53 @@ export const CAMERA = {
 export const BLOOM = {
   rest: 5,
   bud: 3.35,
-  open: 5,
+  open: 4.7,
   sliderFrom: 112 / 578,
-  sliderTo: 465 / 578
+  sliderTo: 465 / 578,
+  /**
+   * The GLB does most of its unfolding between ~3.8s and ~4.2s. Spend more of the
+   * slider there (0 = linear) so the petals open at an even, unhurried pace.
+   */
+  evenness: 0.6
 }
 
 /**
- * Focus: the slider pulls a real depth-of-field focus plane through the flower,
- * from the nearest petal (slider left) to the far stem (slider right).
- * Values are fractions of the flower's depth span seen from the camera.
+ * Focus: a thin-lens camera. The slider racks the focal plane from the nearest
+ * petals (left) to the far leaves (right); everything else blurs in proportion
+ * to its circle of confusion, |d − focus| / d, like a real lens.
+ * Distances are camera-space units for the resting camera (the flower's visible
+ * geometry spans ≈ 1.3–4.7, most of it 1.8–3.9).
  */
-/** World-space bounds of the open flower (GLB at t=5, after MODEL transform). */
-export const FLOWER_BOUNDS = {
-  min: { x: -1.55, y: -3.4, z: -0.7 },
-  max: { x: 1.62, y: 2.55, z: 2.9 }
-}
-
 export const FOCUS = {
-  nearFrac: 0.2,
-  farFrac: 0.62,
-  /** Half-width of the in-focus band, as a fraction of the flower's depth span. */
-  rangeFrac: 0.13
+  /** Focal distance at slider start (112/578) and at slider peak (465/578). */
+  nearDist: 1.8,
+  farDist: 3.9,
+  /**
+   * Aperture, as the blur radius (px of a 1024px-tall frame) of something at
+   * infinity. Bigger = shallower depth of field.
+   */
+  maxBlurPx: 20,
+  /** Blur radius (px) still read as sharp — the in-focus zone. */
+  sharpPx: 0.6
 }
 
 /** The lab's resting focus portal: sharp centre, soft edges (RECORD_LOOK). */
-export const REST_PORTAL = { circle: 0.66, centerY: 0.5, feather: 0.4, amount: 0.6 }
+export const REST_PORTAL = { circle: 0.66, centerY: 0.5, feather: 0.4, blurLevel: 1.8 }
 
-/** Blur plate strength (lab's 0–3 "blur amount"). */
-export const BLUR_AMOUNT = 1.7
+/**
+ * Blur pyramid: level n ≈ a Kawase blur of radius ~1.5·2ⁿ px at a 1024px-tall
+ * frame. Radii scale with the output height, so a 4K export blurs exactly like
+ * the 1024px preview.
+ */
+// `levels` is fixed at 4 by the composite shader.
+export const BLUR = { referenceHeight: 1024, levels: 4, offset: 1.45, levelRadiusPx: 1.5 }
 
 /** Magnifying-glass window. */
 export const WINDOW_LOOK = {
   /** Crisp edge: anti-aliasing width in plate pixels (sits under the ring stroke). */
   edgePx: 1.25,
-  /** Blur outside the window once fully open (0–1 of the blur plate); fades in as it opens. */
-  outsideBlur: 0.95
+  /** Blur level outside the window once fully open (see BLUR); grows in as it opens. */
+  outsideBlurLevel: 3
 }
 
 /** Loop-periodic ambient motion (integer cycles per loop → seamless video loops). */

@@ -2,13 +2,13 @@
 
 The **Flower metrics** animation from Figma (`MT WEBSITE MISC – ANAND`, node `70:22623`), rebuilt on the real-time glass iris from the Glass Texture Lab.
 
-A slow ~32 s loop (the Figma timing at 0.6× speed, `PLAYBACK_RATE` in `timeline/tracks.js`) that walks through three parameters of the flower:
+A slow, ~43 s loop that walks through three parameters of the flower. It is the Figma timing at 0.6× speed (`PLAYBACK_RATE` in `timeline/tracks.js`), slowed further through the bloom (`TIME_WARPS` in `timeline/timewarp.js`).
 
 | Step | What happens |
 | --- | --- |
-| **Focus** | The ring grows into a sharp-edged magnifying-glass window that expands with it, while the flower outside slowly blurs. Inside, the slider sweeps a depth-of-field focal plane from the near petals to the far leaves. Whatever is in focus comes through crisp and vivid; everything else dissolves into the pale Light filter. |
-| **Bloom** | The camera brings the flower to centre stage, and the slider scrubs the GLB from closed bud to fully open. |
-| **Colour** | A square-knob toggle flips the window between the Light and Dark looks. |
+| **Focus** | The ring grows into a sharp-edged magnifying-glass window that expands with it, while the flower outside slowly blurs. Inside, the slider racks focus like a real lens, from the near petals to the far leaves. Blur is driven by depth (thin-lens circle of confusion, \|d − focus\| / d), so it grows smoothly with distance from the focal plane. The focus ring is interpolated in dioptres, which gives finer control up close. |
+| **Bloom** | The camera brings the flower to centre stage, and the slider slowly opens it from bud to full bloom (about 9 s). When you drag the slider, the flower eases after your finger. |
+| **Colour** | A square-knob toggle crossfades the window from the Light to the Dark look. The controls stay dark throughout, and turn cream only as the window goes dark. |
 
 Outside the window, the same flower stays in its Dark look; the blur outside fades in as the circle opens and out as it closes.
 
@@ -23,7 +23,7 @@ Outside the window, the same flower stays in its Dark look; the blur outside fad
 | Route | What |
 | --- | --- |
 | `/` | The animation |
-| `/record` | The animation plus a panel that exports one seamless loop as **MP4 / WebM** (768×1024 up to 1536×2048, 24/30/60 fps). Rendering is frame-stepped and deterministic at high quality, so it runs slower than real time. Needs WebCodecs (Chrome / Edge / Safari 17+). |
+| `/record` | The animation plus a panel that exports one seamless loop as **MP4 / WebM** (presets from 768×1024 to 2160×2880, or a **custom size**, 24/30/60 fps). Rendering is frame-stepped and deterministic at high quality, so it runs slower than real time. Needs WebCodecs (Chrome / Edge / Safari 17+). |
 | `/lab` | The original Glass Texture Lab (Leva controls). Docs: [`src/lab/README.md`](src/lab/README.md) |
 | `/lab/record` | The lab's record studio |
 
@@ -97,9 +97,13 @@ src/
 
 The Figma motion spec was transcribed keyframe-by-keyframe into `timeline/tracks.js`, including its cubic-bezier easings. Each frame is one pure function of time, so the live loop and the exported video match exactly, and every ambient motion (sway, environment drift) completes whole cycles per loop so exports loop seamlessly.
 
+### Export sizes
+
+The frame is always the Figma 3:4. A custom width or height is snapped to a multiple of 6 × 8, so the height is a whole number and the overlay scales by exactly the same factor on both axes. The range is 240 to 4320 px wide. Everything is laid out in Figma units and scaled to the output, including type, ring strokes, the slider, the window edge, and every blur radius (the blur pyramid adds an octave each time the height doubles). As a result, a 600 px and a 1500 px export match once they are scaled to the same size.
+
 ### Fonts
 
-The labels use **GT Planar Light**, which is a licensed font. The page uses it when it is installed locally; otherwise it falls back to Inter Light (bundled via `@fontsource/inter`). To ship GT Planar, add the webfont files to `public/fonts/` and point the `@font-face` in `src/metrics/metrics.css` at them.
+The labels use **GT Planar Light**, from `public/fonts/GT-Planar-Light-Trial.otf`, with Inter Light as the fallback. ⚠️ This is the **trial** cut. Grilli Type's trial licence covers testing only, so swap in a licensed webfont before the site goes public. The `@font-face` is in `src/metrics/metrics.css`.
 
 ### Tuning
 
@@ -107,6 +111,7 @@ All the look-and-feel numbers are in `src/metrics/scene/config.js` and `looks.js
 
 - camera poses
 - bloom bud and open times
-- focus sweep range
+- lens: focus range, aperture (`FOCUS.maxBlurPx`), blur pyramid
+- bloom pacing (`timeline/timewarp.js`) and how evenly the petals open (`BLOOM.evenness`)
 - window feather and outside blur
 - live and export quality

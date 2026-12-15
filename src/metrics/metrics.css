@@ -1,12 +1,12 @@
 @font-face {
-  /* Figma uses GT Planar Light (trial). Used when installed locally; to ship it,
-     add a licensed woff2 here, e.g. url('/fonts/GT-Planar-Light.woff2').
-     Everyone else gets Inter Light. */
+  /* GT Planar Light — the face used in Figma. This is the TRIAL cut supplied for
+     the project; swap in a licensed webfont before publishing. */
   font-family: 'GT Planar';
   font-weight: 300;
   font-style: normal;
-  font-display: swap;
-  src: local('GT Planar Trial Light'), local('GT Planar Light'), local('GTPlanarTrial-Light'), local('GTPlanar-Light');
+  font-display: block;
+  src: url('/fonts/GT-Planar-Light-Trial.otf') format('opentype'),
+    local('GT Planar Trial Lt'), local('GTPlanarTrial-Lt'), local('GT Planar Light');
 }
 
 :root {
@@ -169,6 +169,7 @@ body {
 }
 
 .record-panel select,
+.record-panel input,
 .record-panel button {
   font: inherit;
   color: var(--paper);
@@ -180,6 +181,29 @@ body {
 
 .record-panel button {
   cursor: pointer;
+}
+
+.record-panel__custom {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: end;
+  gap: 8px;
+}
+
+.record-panel__custom > span {
+  padding-bottom: 9px;
+  opacity: 0.5;
+}
+
+.record-panel__custom input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.record-panel__custom .record-panel__hint {
+  grid-column: 1 / -1;
+  font-size: 12px;
 }
 
 .record-panel button:disabled {

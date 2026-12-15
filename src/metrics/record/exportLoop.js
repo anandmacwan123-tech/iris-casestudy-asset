@@ -8,13 +8,30 @@ import {
   getFirstEncodableVideoCodec
 } from 'mediabunny'
 import { drawOverlay } from '../overlay/drawOverlay.js'
-import { FRAME, LOOP_DURATION, PLAYBACK_RATE } from '../timeline/tracks.js'
+import { FRAME } from '../timeline/tracks.js'
+import { LOOP_DURATION, timelineAtReal } from '../timeline/timewarp.js'
 
+/** Preset output widths (the frame is always the Figma 3:4). */
 export const EXPORT_SIZES = [
-  { id: '1x', label: '768 × 1024', scale: 1 },
-  { id: '1.5x', label: '1152 × 1536', scale: 1.5 },
-  { id: '2x', label: '1536 × 2048', scale: 2 }
+  { id: '768', label: '768 × 1024', width: 768 },
+  { id: '1080', label: '1080 × 1440', width: 1080 },
+  { id: '1536', label: '1536 × 2048', width: 1536 },
+  { id: '2160', label: '2160 × 2880', width: 2160 }
 ]
+
+export const MIN_EXPORT_WIDTH = 240
+export const MAX_EXPORT_WIDTH = 4320
+
+/**
+ * Snap a requested width to the 3:4 frame. Widths are multiples of 6 so the
+ * height (4/3 of it) is a whole, even number — encoders need even sizes, and
+ * the overlay then scales by exactly the same factor on both axes.
+ */
+export function exportDimensions(requestedWidth) {
+  const clamped = Math.min(MAX_EXPORT_WIDTH, Math.max(MIN_EXPORT_WIDTH, Number(requestedWidth) || FRAME.width))
+  const width = Math.round(clamped / 6) * 6
+  return { width, height: (width / 3) * 4 }
+}
 
 export const EXPORT_FORMATS = [
   { id: 'mp4', label: 'MP4', ext: 'mp4' },
@@ -44,7 +61,7 @@ export async function exportLoop({
   controller,
   enterExportQuality,
   exitExportQuality,
-  scale = 2,
+  width: requestedWidth = 1536,
   fps = 30,
   format = 'mp4',
   maxFrames = 0,
@@ -52,8 +69,9 @@ export async function exportLoop({
   shouldCancel
 }) {
   const { gl } = three
-  const width = Math.round((FRAME.width * scale) / 2) * 2
-  const height = Math.round((FRAME.height * scale) / 2) * 2
+  const { width, height } = exportDimensions(requestedWidth)
+  const maxGpu = Math.min(gl.capabilities.maxTextureSize, gl.getContext().getParameter(gl.getContext().MAX_RENDERBUFFER_SIZE))
+  if (height > maxGpu) throw new Error(`${width} × ${height} is larger than this GPU can render (max ${maxGpu}px).`)
 
   const prevDpr = gl.getPixelRatio()
   const prevSize = { width: three.size.width, height: three.size.height }
@@ -76,7 +94,10 @@ export async function exportLoop({
   let cancelled = false
   try {
     const codec = await getFirstEncodableVideoCodec(outFormat.getSupportedVideoCodecs(), { width, height })
-    if (!codec) throw new Error(`This browser can't encode ${format.toUpperCase()} video — try Chrome, or the other format.`)
+    if (!codec)
+      throw new Error(
+        `This browser can't encode ${format.toUpperCase()} at ${width} × ${height}. Try a smaller size or the other format.`
+      )
 
     const source = new CanvasSource(frameCanvas, {
       codec,
@@ -101,7 +122,7 @@ export async function exportLoop({
         break
       }
       const t = i / fps
-      controller.freezeAt(t * PLAYBACK_RATE) // video time → Figma timeline time
+      controller.freezeAt(timelineAtReal(t)) // video time → Figma timeline time
       // Two passes so per-mesh refraction captures see this frame's siblings
       three.advance(performance.now())
       three.advance(performance.now())

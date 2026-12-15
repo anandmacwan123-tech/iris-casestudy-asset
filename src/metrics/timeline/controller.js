@@ -1,11 +1,15 @@
 import { blendStates, deriveSceneParams, evaluateTimeline } from './evaluate.js'
 import { EASE_IN_OUT, clamp01, easeInOutCubic } from './easing.js'
-import { LOOP_SECONDS, PLAYBACK_RATE, SEGMENTS, SLIDER, pctToSeconds } from './tracks.js'
+import { LOOP_SECONDS, SEGMENTS, SLIDER, pctToSeconds } from './tracks.js'
+import { playbackRateAt } from './timewarp.js'
 
 const IDLE_RESUME_MS = 8000
 const BLEND_MS = 1200
 const FORWARD_PLAY_LIMIT_S = 7.5
 const TOGGLE_MS = 1100
+// While dragging, the thumb tracks the finger but the flower and focus ease after it
+const BLOOM_FOLLOW_S = 0.9
+const FOCUS_FOLLOW_S = 0.35
 
 const wrap = (t) => ((t % LOOP_SECONDS) + LOOP_SECONDS) % LOOP_SECONDS
 const forwardDistance = (from, to) => wrap(to - from)
@@ -31,6 +35,7 @@ export function createController({ startTime = 0, frozen = false } = {}) {
   let blend = null
   let toggleTween = null
   const overrides = { focusFrac: null, bloomFrac: null }
+  const lens = { bloom: null, focus: null }
   let output = evaluateTimeline(playhead)
 
   const listeners = new Set()
@@ -92,8 +97,9 @@ export function createController({ startTime = 0, frozen = false } = {}) {
 
     /** Advance one frame. `now` is a ms timestamp (performance.now / rAF). */
     update(now) {
-      // Timeline seconds elapsed (real time × PLAYBACK_RATE)
-      const dt = (lastNow == null ? 0 : Math.min(0.1, Math.max(0, (now - lastNow) / 1000))) * PLAYBACK_RATE
+      const dtReal = lastNow == null ? 0 : Math.min(0.1, Math.max(0, (now - lastNow) / 1000))
+      // Timeline seconds elapsed: slower overall, much slower through the bloom
+      const dt = dtReal * playbackRateAt(playhead)
       lastNow = now
       const prevMode = mode
 
@@ -121,12 +127,18 @@ export function createController({ startTime = 0, frozen = false } = {}) {
         const k = EASE_IN_OUT(clamp01((now - toggleTween.start) / TOGGLE_MS))
         s.toggleFrac = toggleTween.from + (toggleTween.to - toggleTween.from) * k
         s.toggleThumb = s.toggleFrac * 50
-        // Labels: active side full, other half — same as Figma's LIGHT/DARK step
-        s.toggleLightOpacity = s.toggleFrac < 0.5 ? 1 : 0.5
-        s.toggleDarkOpacity = s.toggleFrac < 0.5 ? 0.5 : 1
       }
       deriveSceneParams(s)
       s.sliderProgress = s.sliderFrac * SLIDER.width
+      const follow = (key, from, target, seconds) => {
+        if (lens[key] == null) lens[key] = from
+        lens[key] += (target - lens[key]) * (1 - Math.exp(-dtReal / seconds))
+        return lens[key]
+      }
+      if (overrides.bloomFrac != null) s.bloomAnimFrac = follow('bloom', output.bloomAnimFrac ?? output.bloomFrac, s.bloomFrac, BLOOM_FOLLOW_S)
+      else lens.bloom = null
+      if (overrides.focusFrac != null) s.focusLensFrac = follow('focus', output.focusLensFrac ?? output.focusFrac, s.focusFrac, FOCUS_FOLLOW_S)
+      else lens.focus = null
 
       if (blend) {
         const k = easeInOutCubic(clamp01((now - blend.start) / blend.dur))

@@ -3,7 +3,7 @@ import { createPortal, useFrame } from '@react-three/fiber'
 import { MeshTransmissionMaterial, useAnimations, useGLTF } from '@react-three/drei'
 import * as THREE from 'three'
 import { LOOP_SECONDS } from '../timeline/tracks.js'
-import { clamp01, easeInOutCubic, lerp } from '../timeline/easing.js'
+import { clamp01, lerp } from '../timeline/easing.js'
 import { AMBIENT, BLOOM, IRIS_ANIM_DURATION, MODEL } from './config.js'
 import { LOOKS } from './looks.js'
 
@@ -12,11 +12,13 @@ const MODEL_URL = '/Iris_animated.glb'
 /** Slider fraction → GLB open time (bud → fully open). */
 export function bloomCurve(frac) {
   const u = clamp01((frac - BLOOM.sliderFrom) / (BLOOM.sliderTo - BLOOM.sliderFrom))
-  return lerp(BLOOM.bud, BLOOM.open, easeInOutCubic(u))
+  // Slow through the middle of the clip, where the petals actually move
+  const even = u + (BLOOM.evenness * Math.sin(2 * Math.PI * u)) / (2 * Math.PI)
+  return lerp(BLOOM.bud, BLOOM.open, even)
 }
 
 export function bloomAnimTime(s) {
-  return lerp(BLOOM.rest, bloomCurve(s.bloomFrac), s.bloomWeight)
+  return lerp(BLOOM.rest, bloomCurve(s.bloomAnimFrac ?? s.bloomFrac), s.bloomWeight)
 }
 
 /**

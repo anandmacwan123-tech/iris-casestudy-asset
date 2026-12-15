@@ -47,8 +47,14 @@ export function deriveSceneParams(s) {
   s.bloomWeight = clamp01((s.bloomRingSize - 20) / 746)
   s.colourWeight = clamp01((s.colourRingSize - 20) / 746)
   s.sliderFrac = s.sliderIsFocus >= 0.5 ? s.focusFrac : s.bloomFrac
+  // What the flower / lens actually show (the controller eases these behind a dragged thumb)
+  s.bloomAnimFrac = s.bloomFrac
+  s.focusLensFrac = s.focusFrac
   // Inside the window: Light look until the toggle moves to DARK.
   s.lightMix = 1 - clamp01(s.toggleFrac)
+  // LIGHT / DARK labels crossfade with the knob instead of stepping
+  s.toggleLightOpacity = 1 - 0.5 * clamp01(s.toggleFrac)
+  s.toggleDarkOpacity = 0.5 + 0.5 * clamp01(s.toggleFrac)
 
   // The window IS the active ring: same centre, same radius (under its stroke),
   // so it grows and shrinks with the ring instead of fading in afterwards.

@@ -31,7 +31,9 @@ export function drawOverlay(ctx, s, scale) {
   ctx.setTransform(scale, 0, 0, scale, 0, 0)
   ctx.textBaseline = 'alphabetic'
 
-  const ink = mixRgb(PAPER, INK, s.windowOpacity)
+  // Controls stay dark on the Light window; they only turn pale — smoothly, with
+  // the toggle's own easing — while the window crossfades to the Dark look.
+  const ink = mixRgb(PAPER, INK, s.lightMix)
 
   // ——— Rings + labels (carousel) ———
   for (const seg of SEGMENTS) {
