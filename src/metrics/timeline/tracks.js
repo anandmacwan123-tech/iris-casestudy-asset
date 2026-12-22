@@ -165,12 +165,13 @@ export const TRACKS = {
 /**
  * When the camera glides into (`in`) and out of (`out`) each mode's own framing,
  * in percent. The shots themselves are in scene/shots.js. Neighbours overlap, so
- * the camera moves from one close-up to the next with a slight pull-back instead
- * of returning to the wide shot. Color eases out across the loop seam.
+ * the camera moves from one to the next in a single glide instead of returning to
+ * the wide shot. Focus is the closest one, so the ways in and out of it take the
+ * longest. Color eases out across the loop seam.
  */
 export const SHOT_TIMING = {
-  focus: { in: [4.2, 17.5], out: [29.6, 42] },
-  bloom: { in: [30.4, 44.2], out: [58.6, 71.5] },
+  focus: { in: [2.6, 19], out: [29.6, 45.5] },
+  bloom: { in: [29.6, 45.5], out: [58.6, 71.5] },
   color: { in: [59.4, 74.6], out: [89.2, 102.6] }
 }
 

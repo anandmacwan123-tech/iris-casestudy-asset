@@ -56,7 +56,7 @@ export const SHOTS = {
   focus: {
     from: { target: [0.341, 0.737, 1.498], azimuth: 61, elevation: -9.5, distance: 1.66, fov: 57 },
     to: { target: [0.397, 0.714, 1.427], azimuth: 64.5, elevation: -8, distance: 1.55, fov: 58 },
-    drift: [0.36, 0.72],
+    drift: [0.355, 0.672],
     aperture: 58,
     /** The slider racks focus from `near` to `far`; where it settles, the heart is sharp. */
     near: [1.13, 0.59, 1.94],
