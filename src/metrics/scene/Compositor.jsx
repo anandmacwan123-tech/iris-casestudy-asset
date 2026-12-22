@@ -7,7 +7,7 @@ import { SLIDER, TOGGLE } from '../timeline/tracks.js'
 import { createAutoResolution } from './autoResolution.js'
 import { BLUR, GLASS, REST_PORTAL, WINDOW_LOOK, pillGrowth } from './config.js'
 import { createComposite, createFullscreen, createGrade, createKawaseDown, createKawaseUp, makeLinearTarget, resize } from './passes.js'
-import { createSilkRenderer } from './silkRenderer.js'
+import { createGlassRenderer } from './glassRenderer.js'
 
 const LUT_URL = '/luts/iris-cgi-lut-coral.png'
 /** Deepest Kawase downsample (covers BLUR.levels plus ~3 octaves of output size). */
@@ -17,14 +17,14 @@ const FROST_LEVELS = 3
 
 /**
  * Owns the frame:
- *  1. The flower in both looks, with depth of field (silkRenderer.js)
+ *  1. The flower in both looks, with depth of field (glassRenderer.js)
  *  2. Blur pyramid (dual Kawase, resolution-proportional) for everything outside
  *     the circle, and for the frosted toggle
  *  3. Composite — the lens (refraction + dispersion) that grows with the ring,
  *     over the blurred flower → ACES + sRGB
  *  4. Upscale to canvas + LUT grade
  */
-export function Compositor({ silk, controller, quality }) {
+export function Compositor({ glass, controller, quality }) {
   const { gl, scene, camera } = useThree()
   const qualityRef = useRef(quality)
   qualityRef.current = quality
@@ -33,7 +33,7 @@ export function Compositor({ silk, controller, quality }) {
     const fs = createFullscreen()
     return {
       fs,
-      flower: createSilkRenderer(fs),
+      flower: createGlassRenderer(fs, glass.uniforms),
       darkPyr: makePyramid(BLUR.levels),
       lightPyr: makePyramid(FROST_LEVELS),
       composite: makeLinearTarget(),
@@ -45,7 +45,7 @@ export function Compositor({ silk, controller, quality }) {
       buffer: new THREE.Vector2(),
       viewport: new THREE.Vector4()
     }
-  }, [])
+  }, [glass])
 
   useEffect(() => {
     let cancelled = false
@@ -105,7 +105,8 @@ export function Compositor({ silk, controller, quality }) {
 
       resize(res.composite, w, h)
 
-      gl.autoClear = true
+      if (!glass.meshes.length) return
+      gl.autoClear = false // every step clears for itself
       gl.toneMapping = THREE.NoToneMapping
       gl.outputColorSpace = THREE.LinearSRGBColorSpace
 
@@ -116,7 +117,13 @@ export function Compositor({ silk, controller, quality }) {
       const pillOn = s.windowAlpha > 0.002 ? s.toggleOpacity : 0
 
       // ——— 1. The flower, in both looks ———
-      const { dark, light } = res.flower.render(gl, scene, camera, silk, { width: w, height: h, px, msaa: q.msaa })
+      const { dark, light } = res.flower.render(gl, scene, camera, glass.meshes, {
+        width: w,
+        height: h,
+        px,
+        msaa: q.msaa,
+        detail: q.detail * (live ? Math.sqrt(res.auto.share) : 1)
+      })
 
       // ——— 2. Blur pyramids ———
       const plan = pyramidPlan(L.compHeight)

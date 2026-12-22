@@ -21,7 +21,7 @@ export function pass(uniforms, fragment, outputs = ['outColor']) {
     glslVersion: THREE.GLSL3,
     uniforms: Object.fromEntries(Object.entries(uniforms).map(([k, value]) => [k, { value }])),
     vertexShader: VERTEX,
-    fragmentShader: `precision highp float;\nprecision highp int;\nprecision highp sampler3D;\nin vec2 vUv;\n${outputs
+    fragmentShader: `precision highp float;\nprecision highp int;\nprecision highp sampler2D;\nprecision highp sampler3D;\nin vec2 vUv;\n${outputs
       .map((name, i) => `layout(location = ${i}) out highp vec4 ${name};`)
       .join('\n')}\n${fragment}`,
     depthTest: false,
@@ -47,6 +47,20 @@ export function createFullscreen() {
       geo.dispose()
     }
   }
+}
+
+/** One channel, with 4 samples per pixel: how much of every pixel a shape covers. */
+export function makeMaskTarget() {
+  return new THREE.WebGLRenderTarget(2, 2, {
+    samples: 4,
+    depthBuffer: false,
+    stencilBuffer: false,
+    type: THREE.UnsignedByteType,
+    format: THREE.RedFormat,
+    minFilter: THREE.LinearMipmapLinearFilter,
+    magFilter: THREE.LinearFilter,
+    generateMipmaps: true
+  })
 }
 
 /** `count` textures written at once; `depth` for passes that draw the flower itself. */

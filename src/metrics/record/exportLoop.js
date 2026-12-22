@@ -147,7 +147,7 @@ export async function exportLoop({
 
     // MP4 is normally encoded by the computer's video chip. Without one, browsers use a
     // simple encoder that skips whatever barely changes: moving petals leave specks behind,
-    // and their veins fade at every key frame. So there each frame is stored whole, which
+    // and their soft shading jumps at every key frame. So there each frame is stored whole, which
     // makes a bigger file, but a clean and steady one.
     const wholeFrames =
       codec === 'avc' &&

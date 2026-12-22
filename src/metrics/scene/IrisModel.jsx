@@ -7,7 +7,7 @@ import { clamp01 } from '../timeline/easing.js'
 import { makeBloomClip } from './bloomClip.js'
 import { AMBIENT, BLOOM_POSES, MODEL } from './config.js'
 import { cameraPose } from './shots.js'
-import { createSilkMaterial, createSolidMask, partOf } from './silk.js'
+import { createSheetMaterials } from './glass.js'
 import { smoothSkinnedGeometry } from './smoothGeometry.js'
 
 const MODEL_URL = '/Iris_animated.glb'
@@ -63,9 +63,9 @@ function flutter(joints, phase, life) {
 
 /**
  * The iris: its bloom, and all the small movements on top of it. The petals are
- * silk (silk.js); the Compositor does the actual rendering.
+ * glass (glass.js); the Compositor does the actual rendering.
  */
-export function IrisModel({ silk, controller, onReady }) {
+export function IrisModel({ glass, controller, onReady }) {
   const { scene, animations } = useGLTF(MODEL_URL)
   const clips = useMemo(() => [makeBloomClip(THREE.AnimationClip.findByName(animations, 'Action'), BLOOM_POSES)], [animations])
   const { actions, mixer } = useAnimations(clips, scene)
@@ -74,35 +74,25 @@ export function IrisModel({ silk, controller, onReady }) {
   useLayoutEffect(() => {
     const meshes = []
     scene.traverse((child) => {
-      if (child.isSkinnedMesh && !child.userData.isMask) meshes.push(child)
+      if (child.isSkinnedMesh) meshes.push(child)
     })
-    const added = []
-    for (const mesh of meshes) {
+    meshes.forEach((mesh, index) => {
       mesh.frustumCulled = false
       // Once per page: the GLTF is cached and comes back as we left it
-      if (!mesh.userData.source) {
-        mesh.userData.source = mesh.material
+      if (!mesh.userData.cage) {
+        mesh.userData.cage = mesh.geometry
         // Round the low-poly outlines for the close-ups
         mesh.geometry = smoothSkinnedGeometry(mesh.geometry, MODEL.smoothing[/Petal/.test(mesh.name) ? 'petals' : 'rest'])
       }
-      silk.tRelief.value ??= mesh.userData.source.normalMap
-      mesh.material = createSilkMaterial(mesh.name, silk)
-      added.push(mesh.material)
-      if (partOf(mesh.name).solid) {
-        const mask = new THREE.SkinnedMesh(mesh.geometry, createSolidMask())
-        mask.bind(mesh.skeleton, mesh.bindMatrix)
-        mask.userData.isMask = true
-        mask.frustumCulled = false
-        mask.renderOrder = -1
-        mask.position.copy(mesh.position)
-        mask.quaternion.copy(mesh.quaternion)
-        mask.scale.copy(mesh.scale)
-        mesh.parent.add(mask)
-        added.push(mask.material, { dispose: () => mask.removeFromParent() })
-      }
+      mesh.userData.glass = createSheetMaterials(index, glass.uniforms, MODEL.tuck[mesh.name])
+      mesh.material = mesh.userData.glass.view
+    })
+    glass.meshes = meshes
+    return () => {
+      glass.meshes = []
+      for (const mesh of meshes) for (const m of Object.values(mesh.userData.glass)) m.dispose()
     }
-    return () => added.forEach((x) => x.dispose())
-  }, [scene, silk])
+  }, [scene, glass])
 
   const joints = useMemo(() => findFlutterBones(scene), [scene])
 

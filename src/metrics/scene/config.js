@@ -9,7 +9,9 @@ export const MODEL = {
   y: -3.4,
   rotationY: Math.PI / 4,
   /** Subdivision levels that round the low-poly model. The petals are seen from very close. */
-  smoothing: { petals: 3, rest: 2 }
+  smoothing: { petals: 3, rest: 2 },
+  /** World units the parts at the heart sit further back, so they don't poke through the petals. */
+  tuck: { FlowerYellow: 0.03, Trunk: 0.02 }
 }
 
 /**
@@ -59,7 +61,7 @@ export const pillGrowth = (s) => 0.86 + (0.14 * (s.toggleTrackScale - 0.75)) / 0
 
 /** Loop-periodic ambient motion (whole cycles per ~50s loop → seamless video loops). */
 export const AMBIENT = {
-  /** The studio lights sway by this angle (radians), so the sheen keeps gliding over the petals. */
+  /** The sun sways by this angle (radians), so its shine keeps gliding over the petals. */
   light: { angle: 0.2, cycles: 2 },
   /** The whole flower leaning in a breeze (radians, from the foot of the stem). */
   breezeStrength: 0.018,
@@ -71,8 +73,11 @@ export const AMBIENT = {
   float: { azimuth: 1.6, elevation: 1 }
 }
 
-/** `msaa` = samples per pixel along petal edges; `maxPixels` caps what live playback renders. */
+/**
+ * `msaa` = samples per pixel along petal edges; `detail` = texels per side of the picture
+ * each petal has of what is behind it; `maxPixels` caps what live playback renders.
+ */
 export const QUALITY = {
-  live: { dpr: [1, 2], msaa: 4, maxPixels: 2.2e6, autoResolution: true },
-  export: { dpr: 1, msaa: 4, maxPixels: Infinity }
+  live: { dpr: [1, 2], msaa: 4, detail: 512, maxPixels: 2.2e6, autoResolution: true },
+  export: { dpr: 1, msaa: 4, detail: 512, maxPixels: Infinity }
 }

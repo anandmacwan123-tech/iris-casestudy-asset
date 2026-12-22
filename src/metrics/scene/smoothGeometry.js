@@ -7,19 +7,18 @@ import * as THREE from 'three'
  * close-ups show its outline as straight, faceted segments. This rounds the
  * outline and the surface once at load time. Position, normal and bone weights
  * all go through the same stencils, so the bloom animation drives the smoothed
- * petals exactly like the originals. UVs come along too: on the petals they run
- * from root to tip, which is what the veins follow (silk.js).
+ * petals exactly like the originals.
  *
  * Boundary edges use the cubic B-spline rule, which is what rounds the petals'
  * outlines. Sharp boundary corners (leaf and petal tips) are pinned.
  */
 const SHARP_CORNER_COS = Math.cos((62 * Math.PI) / 180)
-/** Per-vertex row: position (3), normal (3), uv (2), then one weight per bone. */
-const WEIGHTS = 8
+/** Per-vertex row: position (3), normal (3), then one weight per bone. */
+const WEIGHTS = 6
 
 export function smoothSkinnedGeometry(source, levels = 2) {
-  const { position, normal, uv, skinIndex, skinWeight } = source.attributes
-  if (!source.index || !position || !normal || !uv || !skinIndex || !skinWeight) return source
+  const { position, normal, skinIndex, skinWeight } = source.attributes
+  if (!source.index || !position || !normal || !skinIndex || !skinWeight) return source
 
   // Weights as one dense column per bone this mesh uses, so stencils can blend them
   const bones = []
@@ -44,8 +43,6 @@ export function smoothSkinnedGeometry(source, levels = 2) {
     data[o + 3] = normal.getX(i)
     data[o + 4] = normal.getY(i)
     data[o + 5] = normal.getZ(i)
-    data[o + 6] = uv.getX(i)
-    data[o + 7] = uv.getY(i)
     for (let k = 0; k < 4; k++) {
       const w = skinWeight.getComponent(i, k)
       if (w > 0) data[o + WEIGHTS + column.get(skinIndex.getComponent(i, k))] += w
@@ -156,7 +153,6 @@ function turnCos(data, stride, v, [p, q]) {
 function build(index, data, count, stride, bones) {
   const position = new Float32Array(count * 3)
   const normal = new Float32Array(count * 3)
-  const uv = new Float32Array(count * 2)
   const skinIndex = new Uint16Array(count * 4)
   const skinWeight = new Float32Array(count * 4)
   const order = bones.map((_, k) => k)
@@ -165,7 +161,6 @@ function build(index, data, count, stride, bones) {
     position.set([data[o], data[o + 1], data[o + 2]], i * 3)
     const len = Math.hypot(data[o + 3], data[o + 4], data[o + 5]) || 1
     normal.set([data[o + 3] / len, data[o + 4] / len, data[o + 5] / len], i * 3)
-    uv.set([data[o + 6], data[o + 7]], i * 2)
     // Strongest four bones, renormalised
     const w = o + WEIGHTS
     order.sort((x, y) => data[w + y] - data[w + x])
@@ -179,7 +174,6 @@ function build(index, data, count, stride, bones) {
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.BufferAttribute(position, 3))
   geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 3))
-  geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
   geometry.setAttribute('skinIndex', new THREE.BufferAttribute(skinIndex, 4))
   geometry.setAttribute('skinWeight', new THREE.BufferAttribute(skinWeight, 4))
   geometry.setIndex(count > 65535 ? new THREE.Uint32BufferAttribute(index, 1) : new THREE.Uint16BufferAttribute(index, 1))

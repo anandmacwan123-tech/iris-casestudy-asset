@@ -27,23 +27,18 @@ import { AMBIENT } from './config.js'
  * in px of a 1024px-tall frame; 0 = everything sharp. The lens focuses on world
  * points, so focus holds while the camera moves.
  *
- * `veins` and `relief` are the texture of the petals: drawn veins, and the soft
- * unevenness of the surface. `sheen` is the strength of the lights in the Dark look.
- *
  * `life` is how much the flower sways, flutters and breathes: less in a close-up,
  * where every movement is magnified.
  */
 export const SHOTS = {
   /**
-   * The start: the flower comes in from the left and one petal sweeps across the frame,
-   * with quiet space above it. The leaves lead down to the words.
+   * The start, close to the design: the flower comes in from the left, so its overlapping
+   * petals, where the glass glows in lavender and sky blue, fill the upper left. One petal
+   * sweeps out to the right with quiet space above it; the leaves lead down to the words.
    */
   rest: {
-    from: { target: [-0.7, 0.35, -0.6], azimuth: 46.9, elevation: 19.2, distance: 4.5, fov: 58 },
+    from: { target: [-1.01, 0.35, -0.27], azimuth: 46.9, elevation: 19.2, distance: 4.5, fov: 58 },
     aperture: 0,
-    veins: 0.3,
-    relief: 0.2,
-    sheen: 1,
     life: 1
   },
   /**
@@ -60,9 +55,6 @@ export const SHOTS = {
     /** The slider racks focus from `near` to `far`. */
     near: [0.94, 1.4, 1.66],
     far: [-1.4, 0.5, -2.2],
-    veins: 0.45,
-    relief: 0.2,
-    sheen: 1,
     life: 0.6
   },
   /**
@@ -75,14 +67,12 @@ export const SHOTS = {
     to: { target: [0.435, 0.94, 1.343], azimuth: 30, elevation: 9, distance: 10.3, fov: 30 },
     push: [0.65, 1],
     aperture: 0,
-    veins: 0.4,
-    relief: 0.2,
-    sheen: 1,
     life: 0.8
   },
   /**
    * COLOR is about surface: a single petal sweeping from the heart across the whole
-   * lens, close enough for its folds and veins to carry the light and the dark.
+   * lens, close enough for its folds to carry the light and the dark. The heart, where
+   * the glass turns colorful, stays below the toggle.
    */
   color: {
     from: { target: [0.505, 1.074, 0.929], azimuth: 72, elevation: 33, distance: 1.3, fov: 42 },
@@ -90,9 +80,6 @@ export const SHOTS = {
     drift: [0.28, 0.78],
     aperture: 50,
     focusOn: [0.8, 1.24, 1.03],
-    veins: 0.35,
-    relief: 0.35,
-    sheen: 0.74,
     life: 0.35
   }
 }
@@ -116,7 +103,7 @@ function focalDistance(point, position, forward) {
  * the flower in an arc rather than cutting through it.
  *
  * @returns {{ position: number[], target: number[], distance: number, fov: number, aperture: number,
- *   focus: number, veins: number, relief: number, sheen: number, life: number }}
+ *   focus: number, life: number }}
  */
 export function cameraPose(s, ambient) {
   const weights = { focus: s.focusShot, bloom: s.bloomShot, color: s.colorShot }
@@ -125,7 +112,7 @@ export function cameraPose(s, ambient) {
   const total = busy + weights.rest
 
   const target = [0, 0, 0]
-  const look = { aperture: 0, veins: 0, relief: 0, sheen: 0, life: 0 }
+  const look = { aperture: 0, life: 0 }
   let azimuth = 0
   let elevation = 0
   let logDistance = 0

@@ -1,0 +1,602 @@
+import * as THREE from 'three'
+import { ATLAS, ATLAS_MAP, LENS_BLUR, LOOK_THROUGH, SQUASH } from './glass.js'
+import { makeLinearTarget, makeMaskTarget, pass, resize } from './passes.js'
+import { placeWindows } from './windows.js'
+
+const { columns, rows } = ATLAS
+/** The light between the petals is worked out at this fraction of the atlas (it is soft anyway). */
+const COARSE = 4
+const BOUNCES = 5
+/** What createShade() makes of a sheet: one more bounce, only what shines through it, and then all of it. */
+const BOUNCED = 0
+const SEEN = 1
+const COMPLETE = 2
+/** Tiles come in steps of this many texels, so that their mipmaps don't mix. */
+const TILE_STEP = 128
+
+/**
+ * Renders the glass flower (glass.js) in both looks, with depth of field:
+ *
+ *   1. Atlas     every sheet's optics, each in its own tile (windows.js)
+ *   2. Bounces   light going back and forth between the petals: first solved for flat
+ *                sheets, then a few real bounces, which bend and split it
+ *   3. Behind    for every sheet, a picture of what it has behind it, bent and split
+ *   4. Flower    the sheets as the camera sees them, with that shining through
+ *   5. Lens      every sheet out of focus blurs by itself, hidden parts included, and
+ *                they are put back together nearest first, as in a real camera
+ *
+ * Every frame is worked out from scratch, so a recording looks exactly like the page.
+ */
+export function createGlassRenderer(fullscreen, shared) {
+  const atlas = makeLinearTarget({ count: 3, depth: true, mipmaps: true })
+  const cover = makeMaskTarget()
+  const bounce = [makeLinearTarget({ count: 2, mipmaps: true }), makeLinearTarget({ count: 2, mipmaps: true })]
+  const seen = makeLinearTarget({ count: 2, mipmaps: true })
+  const lit = makeLinearTarget({ count: 2, mipmaps: true })
+  const behind = makeLinearTarget({ count: 2, mipmaps: true })
+  const flower = makeLinearTarget({ count: 2, depth: true })
+  const looks = makeLinearTarget({ count: 2 })
+
+  const passes = { start: createStart(), gather: createGather(), shade: createShade(), soften: createSoften(), compose: createCompose() }
+  // Uniforms of the same name are one and the same
+  for (const [label, material] of Object.entries(passes)) {
+    material.name = label
+    for (const name in material.uniforms) if (name in shared) material.uniforms[name] = shared[name]
+  }
+  shared.tCover.value = cover.texture
+  ;[shared.tShine.value, shared.tPlace.value, shared.tPath.value] = atlas.textures
+  ;[shared.tLitDark.value, shared.tLitLight.value] = lit.textures
+
+  const clearColor = new THREE.Color()
+  const tile = shared.uTileSize.value
+
+  /** Runs one pass over the atlas; `scale` 1 = every texel, COARSE = every fourth. */
+  function overAtlas(gl, material, scale, output, input) {
+    const u = material.uniforms
+    resize(output, (columns * tile.x) / scale, (rows * tile.y) / scale)
+    u.uTile.value.copy(tile).divideScalar(scale)
+    u.uLod.value = Math.log2(scale)
+    if (input) {
+      u.tDark.value = input.textures[0]
+      u.tLight.value = input.textures[1]
+      if (u.uInputSize) u.uInputSize.value.set(input.width / columns, input.height / rows)
+    }
+    fullscreen.draw(gl, material, output)
+    return output
+  }
+
+  function drawSheets(gl, scene, camera, meshes, target, ...kinds) {
+    gl.setRenderTarget(target)
+    gl.clear()
+    for (const kind of kinds) {
+      for (const mesh of meshes) mesh.material = mesh.userData.glass[kind]
+      gl.render(scene, camera)
+    }
+  }
+
+  /**
+   * @param {number} px plate px per px of the 1024px-tall reference frame
+   * @param {number} detail texels along one side of a tile, for a 3:4 frame
+   */
+  function render(gl, scene, camera, meshes, { width, height, px, msaa, detail }) {
+    gl.getClearColor(clearColor)
+    const clearAlpha = gl.getClearAlpha()
+    gl.setClearColor(0x000000, 0)
+    const { start, gather, shade, soften, compose } = passes
+
+    // Tiles follow the shape of the frame
+    const stretch = Math.sqrt(width / height / 0.75)
+    const side = (texels) => TILE_STEP * Math.min(8, Math.max(2, Math.round(texels / TILE_STEP)))
+    tile.set(side(detail * stretch), side(detail / stretch))
+    shared.uFrame.value.set(width, height, px)
+
+    // 1. Atlas
+    scene.updateMatrixWorld()
+    camera.updateMatrixWorld()
+    placeWindows(shared, meshes, camera)
+    resize(atlas, columns * tile.x, rows * tile.y)
+    drawSheets(gl, scene, camera, meshes, atlas, 'tile')
+    resize(cover, columns * tile.x, rows * tile.y)
+    drawSheets(gl, scene, camera, meshes, cover, 'mask')
+
+    // 2. Bounces
+    let light = overAtlas(gl, start, COARSE, bounce[0])
+    shade.uniforms.uWhat.value = BOUNCED
+    shade.uniforms.uSteps.value = 8
+    for (let i = 1; i < BOUNCES; i++) {
+      overAtlas(gl, gather, COARSE, seen, light)
+      light = overAtlas(gl, shade, COARSE, bounce[i % 2], seen)
+    }
+    overAtlas(gl, gather, COARSE, seen, light)
+    overAtlas(gl, shade, 1, lit, seen)
+
+    // 3. Behind, and that as seen through the sheet
+    overAtlas(gl, gather, 1, behind, lit)
+    shade.uniforms.uWhat.value = SEEN
+    shade.uniforms.uSteps.value = 16
+    overAtlas(gl, shade, 1, lit, behind)
+
+    // 4. Flower
+    if (flower.samples !== msaa) {
+      flower.samples = msaa
+      flower.dispose()
+    }
+    resize(flower, width, height)
+    drawSheets(gl, scene, camera, meshes, flower, 'depth', 'view')
+
+    // 5. Lens
+    const soft = shared.uLens.value.x > 0.05
+    if (soft) {
+      // From here on, what `behind` and `lit` held has served its purpose
+      shade.uniforms.uWhat.value = COMPLETE
+      overAtlas(gl, shade, 1, behind, lit)
+      overAtlas(gl, soften, 1, lit, behind)
+    }
+    resize(looks, width, height)
+    const u = compose.uniforms
+    ;[u.tSharpDark.value, u.tSharpLight.value] = flower.textures
+    ;[u.tSoftDark.value, u.tSoftLight.value] = lit.textures
+    u.uSoft.value = soft
+    fullscreen.draw(gl, compose, looks)
+
+    gl.setClearColor(clearColor, clearAlpha)
+    return { dark: looks.textures[0], light: looks.textures[1] }
+  }
+
+  return {
+    render,
+    dispose() {
+      for (const target of [atlas, cover, ...bounce, seen, lit, behind, flower, looks]) target.dispose()
+      for (const material of Object.values(passes)) material.dispose()
+    }
+  }
+}
+
+// Uniforms start out empty: the ones in createGlassUniforms() replace those of the same name
+const vec2 = () => new THREE.Vector2()
+const vec3 = () => new THREE.Vector3()
+const ground = () => ({ uDark: vec3(), uDarkTop: vec3(), uLight: vec3(), uLightTop: vec3() })
+
+/** What every pass over the atlas knows. */
+const atlasUniforms = () => ({
+  tCover: null,
+  tPlace: null,
+  uTile: vec2(),
+  uTileSize: vec2(),
+  uWindows: null,
+  uLod: 0,
+  uMirror: vec2(),
+  ...ground()
+})
+const OVER_ATLAS = /* glsl */ `
+  uniform sampler2D tCover, tPlace;
+  uniform vec2 uTile;  // px of one tile in this pass
+  uniform float uLod;  // and which level of the atlas that is
+  uniform vec2 uMirror;
+  uniform vec3 uDark, uDarkTop, uLight, uLightTop;
+  ${ATLAS_MAP}
+
+  // This pixel: which sheet, and where in its tile
+  ivec2 here;
+  int self;
+  void locate() {
+    ivec2 px = ivec2(gl_FragCoord.xy);
+    ivec2 tile = px / ivec2(uTile);
+    here = px - tile * ivec2(uTile);
+    self = tile.y * TILES.x + tile.x;
+  }
+  bool unused() {
+    return self >= SHEETS || uWindows[self].x > 1.5;
+  }
+  ivec2 spot() {
+    return ivec2(self % TILES.x, self / TILES.x) * ivec2(uTile) + here;
+  }
+  vec2 tileUv() {
+    return (vec2(here) + 0.5) / uTile;
+  }
+  // Tiles show their part of the frame at different sizes: the level of another sheet's
+  // pictures (size = texels of a tile) that is as fine as this pass
+  float levelOf(int sheet, vec2 size) {
+    vec2 texels = uWindows[self].zw / uTile * size / uWindows[sheet].zw;
+    return max(0.0, log2(max(texels.x, texels.y)));
+  }
+
+  // A sheet's distance and coverage at a point of its tile; averaged over a wider area at higher levels
+  vec4 placeAt(int sheet, vec2 uv, float lod) {
+    return textureLod(tPlace, inAtlas(sheet, uv, lod, uTileSize), lod);
+  }
+
+  // How far away this sheet is; next to it, how far away its nearest part is
+  float distanceAt(vec2 uv) {
+    vec2 sum = vec2(0.0);
+    for (float lod = uLod; lod < 7.5; lod += 1.0) {
+      sum += (1.0 - sum.y) * placeAt(self, uv, lod).ra;
+      if (sum.y > 0.995) break;
+    }
+    return sum.x / max(sum.y, 1e-4);
+  }
+
+  // Whether any part of this sheet is within reach of a point of its tile
+  bool within(vec2 reach, vec2 uv) {
+    vec2 d = 0.5 * reach;
+    float lod = ceil(log2(max(max(reach.x * uTileSize.x, reach.y * uTileSize.y), 1.0)));
+    return placeAt(self, uv + d, lod).a + placeAt(self, uv - d, lod).a
+      + placeAt(self, uv + vec2(d.x, -d.y), lod).a + placeAt(self, uv + vec2(-d.x, d.y), lod).a > 1e-5;
+  }
+
+  // A sheet sees everything behind it, and what is right in front of it
+  float sees(float mine, float other) {
+    return 1.0 - smoothstep(uMirror.x, uMirror.y, mine - other);
+  }
+
+  void groundAt(vec2 frame, out vec3 dark, out vec3 light) {
+    dark = mix(uDark, uDarkTop, frame.y);
+    light = mix(uLight, uLightTop, frame.y);
+  }
+`
+
+/** What a sheet gives off by itself. */
+const glowUniforms = () => ({ tShine: null, uTintDark: vec3(), uTintLight: vec3(), uRimDark: vec3(), uRimLight: vec3() })
+const GLOW = /* glsl */ `
+  uniform sampler2D tShine;
+  uniform vec3 uTintDark, uTintLight, uRimDark, uRimLight;
+  void glowOf(vec4 shine, vec4 place, out vec3 dark, out vec3 light) {
+    dark = (shine.rgb + uRimDark * shine.a) / place.a;
+    light = (shine.rgb + uRimLight * place.b) / place.a;
+  }
+`
+
+/** The passes over the atlas write color × coverage, with coverage and distance × coverage in the alphas. */
+const OUTPUTS = ['oDark', 'oLight']
+
+/**
+ * A first answer for the bounces: the two nearest sheets mirror each other endlessly,
+ * which adds up to a simple fraction as long as nothing is bent.
+ */
+function createStart() {
+  return pass(
+    { ...atlasUniforms(), ...glowUniforms(), uKeep: 1 },
+    /* glsl */ `
+    ${OVER_ATLAS}
+    ${GLOW}
+    uniform float uKeep;
+
+    vec3 between(vec3 front, vec3 back, vec3 throughFront, vec3 throughBack, float covered, float mirrored, vec3 ground) {
+      vec3 beyond = mix(ground, back + throughBack * (1.0 - mirrored) * ground, covered);
+      return (front + throughFront * beyond) / (1.0 - throughFront * throughBack * covered * mirrored);
+    }
+
+    void glowAt(int sheet, vec2 frame, vec4 place, out vec3 dark, out vec3 light) {
+      float lod = levelOf(sheet, uTileSize);
+      glowOf(textureLod(tShine, inAtlas(sheet, toTile(sheet, frame), lod, uTileSize), lod), place, dark, light);
+    }
+
+    void main() {
+      locate();
+      oDark = oLight = vec4(0.0);
+      if (self >= SHEETS || texelFetch(tPlace, spot(), int(uLod)).a < 0.004) return;
+      vec2 frame = toFrame(self, tileUv());
+      vec3 groundDark, groundLight;
+      groundAt(frame, groundDark, groundLight);
+
+      vec4 p[SHEETS];
+      int front = -1, back = -1;
+      for (int j = 0; j < SHEETS; j++) {
+        vec2 at = toTile(j, frame);
+        p[j] = inTile(at) ? placeAt(j, at, levelOf(j, uTileSize)) : vec4(0.0);
+        if (p[j].a < 0.004) continue;
+        float z = p[j].r / p[j].a;
+        if (front < 0 || z < p[front].r / p[front].a) { back = front; front = j; }
+        else if (back < 0 || z < p[back].r / p[back].a) back = j;
+      }
+      if (front < 0) return;
+
+      vec4 f = p[front];
+      vec3 dark, light;
+      glowAt(front, frame, f, dark, light);
+      vec3 throughDark = uTintDark * uKeep * f.g / f.a, throughLight = uTintLight * uKeep * f.g / f.a;
+      if (back < 0) {
+        dark += throughDark * groundDark;
+        light += throughLight * groundLight;
+      } else {
+        vec4 b = p[back];
+        vec3 backDark, backLight;
+        glowAt(back, frame, b, backDark, backLight);
+        float mirrored = f.a * sees(b.r / b.a, f.r / f.a);
+        dark = between(dark, backDark, throughDark, uTintDark * uKeep * b.g / b.a, b.a, mirrored, groundDark);
+        light = between(light, backLight, throughLight, uTintLight * uKeep * b.g / b.a, b.a, mirrored, groundLight);
+      }
+      vec4 s = p[self];
+      if (self != front) {
+        vec3 ownDark, ownLight;
+        glowAt(self, frame, s, ownDark, ownLight);
+        float mirrored = f.a * sees(s.r / s.a, f.r / f.a);
+        dark = ownDark + uTintDark * uKeep * s.g / s.a * mix(groundDark, dark, mirrored);
+        light = ownLight + uTintLight * uKeep * s.g / s.a * mix(groundLight, light, mirrored);
+      }
+      oDark = vec4(dark * s.a, s.a);
+      oLight = vec4(light * s.a, s.r);
+    }
+  `,
+    OUTPUTS
+  )
+}
+
+/** For every sheet: a picture of what it sees, nearest first. */
+function createGather() {
+  return pass(
+    { ...atlasUniforms(), tDark: null, tLight: null, uInputSize: vec2(), uRays: vec3(), uMiddle: 0 },
+    /* glsl */ `
+    ${OVER_ATLAS}
+    uniform sampler2D tDark, tLight;
+    uniform vec2 uInputSize;
+    uniform vec3 uRays;
+    uniform float uMiddle;
+
+    struct Layer {
+      vec4 dark; // color × coverage, coverage
+      vec3 light;
+      float z;
+    };
+    void nearestFirst(inout Layer a, inout Layer b) {
+      if (b.z >= a.z) return;
+      Layer nearer = b;
+      b = a;
+      a = nearer;
+    }
+
+    void main() {
+      locate();
+      oDark = oLight = vec4(0.0);
+      if (unused()) return;
+      vec2 frame = toFrame(self, tileUv());
+      float mine = distanceAt(tileUv());
+      // Where it never looks, there is nothing to do. (A few texels more, for the mipmaps)
+      if (!within(uRays.xy / (uMiddle + mine + uRays.z) / uWindows[self].zw + 16.0 / uTileSize, tileUv())) return;
+      // The four nearest are enough: hardly anything shines through more glass than that
+      Layer first = Layer(vec4(0.0), vec3(0.0), 1e4), second = first, third = first, fourth = first;
+      for (int j = 0; j < SHEETS; j++) {
+        vec2 at = toTile(j, frame);
+        if (j == self || !inTile(at)) continue;
+        float lod = levelOf(j, uInputSize);
+        at = inAtlas(j, at, lod, uInputSize);
+        vec4 dark = textureLod(tDark, at, lod);
+        if (dark.a < 0.004) continue;
+        vec4 light = textureLod(tLight, at, lod);
+        Layer next = Layer(dark, light.rgb, light.a / dark.a);
+        next.dark *= sees(mine, next.z);
+        next.light *= sees(mine, next.z);
+        nearestFirst(first, next);
+        nearestFirst(second, next);
+        nearestFirst(third, next);
+        nearestFirst(fourth, next);
+      }
+      vec4 left = vec4(1.0); // how much of each we see, past the ones before it
+      left.y = left.x * (1.0 - first.dark.a);
+      left.z = left.y * (1.0 - second.dark.a);
+      left.w = left.z * (1.0 - third.dark.a);
+      float ground = left.w * (1.0 - fourth.dark.a);
+      vec3 groundDark, groundLight;
+      groundAt(frame, groundDark, groundLight);
+      oDark.rgb = mat4x3(first.dark.rgb, second.dark.rgb, third.dark.rgb, fourth.dark.rgb) * left + ground * groundDark;
+      oLight.rgb = mat4x3(first.light, second.light, third.light, fourth.light) * left + ground * groundLight;
+    }
+  `,
+    OUTPUTS
+  )
+}
+
+/** For every sheet: its own light, plus what it sees through itself (see BOUNCED, SEEN, COMPLETE). */
+function createShade() {
+  return pass(
+    {
+      ...atlasUniforms(),
+      ...glowUniforms(),
+      tPath: null,
+      tDark: null,
+      tLight: null,
+      uInputSize: vec2(),
+      uWhat: COMPLETE,
+      uSteps: 16,
+      uKeep: 1,
+      uReach: vec3(),
+      uFrost: 0
+    },
+    /* glsl */ `
+    ${OVER_ATLAS}
+    ${GLOW}
+    ${LOOK_THROUGH}
+    uniform sampler2D tPath, tDark, tLight;
+    uniform vec2 uInputSize;
+    uniform float uKeep, uSteps;
+    uniform int uWhat;
+
+    // Around a tight fold only a texel here and there is edge-on. Those would look elsewhere than
+    // the ones around them, as specks: so they join the nearest part of the sheet next to them
+    vec4 pathBeside(ivec2 at, vec4 path) {
+      float nearest = 1e4;
+      for (int i = 0; i < 9; i++) {
+        ivec2 to = at + ivec2(i % 3, i / 3) - 1;
+        vec4 p = texelFetch(tPlace, to, 0);
+        if (p.a < 0.5 || edgeOn(p.a) || p.r > nearest) continue;
+        nearest = p.r;
+        path = texelFetch(tPath, to, 0);
+      }
+      return path;
+    }
+
+    void main() {
+      locate();
+      oDark = oLight = vec4(0.0);
+      int level = int(uLod);
+      ivec2 at = spot();
+      float cover = texelFetch(tCover, at, level).r;
+      if (cover < 0.004) return;
+      // The outline covers a bit more than the pixels it was drawn to: there, use the ones next to it
+      vec4 p = texelFetch(tPlace, at, level);
+      for (int i = 0; i < 3 && p.a < 0.004; i++) {
+        at /= 2;
+        level++;
+        p = texelFetch(tPlace, at, level);
+      }
+      if (p.a < 0.004) return;
+      vec3 dark, light;
+      if (uWhat == ${COMPLETE}) {
+        dark = texelFetch(tDark, spot(), 0).rgb / cover;
+        light = texelFetch(tLight, spot(), 0).rgb / cover;
+      } else {
+        vec4 path = texelFetch(tPath, at, level) / p.a;
+        if (uWhat == ${SEEN} && (level > 0 || edgeOn(p.a))) path = pathBeside(spot(), path);
+        lookThrough(uSteps, tDark, tLight, uInputSize, self, toFrame(self, tileUv()), path, dark, light);
+      }
+      if (uWhat != ${SEEN}) {
+        vec3 ownDark, ownLight;
+        glowOf(texelFetch(tShine, at, level), p, ownDark, ownLight);
+        float through = p.g / p.a * (uWhat == ${BOUNCED} ? uKeep : 1.0);
+        dark = ownDark + uTintDark * through * dark;
+        light = ownLight + uTintLight * through * light;
+      }
+      oDark = cover * vec4(dark, 1.0);
+      oLight = cover * vec4(light, p.r / p.a);
+    }
+  `,
+    OUTPUTS
+  )
+}
+
+/** Blurs every sheet in its own tile, each point by how far out of focus it is. */
+function createSoften() {
+  return pass(
+    { ...atlasUniforms(), tDark: null, tLight: null, uLens: vec2(), uFrame: vec3(), uMiddle: 0 },
+    /* glsl */ `
+    ${OVER_ATLAS}
+    ${LENS_BLUR}
+    uniform sampler2D tDark, tLight;
+    uniform float uMiddle;
+    const mat2 GOLDEN = mat2(-0.73736887, 0.67549029, -0.67549029, -0.73736887);
+    void main() {
+      locate();
+      oDark = oLight = vec4(0.0);
+      if (unused()) return;
+      vec2 uv = tileUv();
+      vec2 disc = max(blurAt(uMiddle + distanceAt(uv)), leastBlur(self)) * uFrame.z / uFrame.xy / uWindows[self].zw;
+      if (!within(disc, uv)) return;
+      // Each tap stands for its share of the disc
+      float texels = 3.1416 * disc.x * uTileSize.x * disc.y * uTileSize.y;
+      float taps = floor(clamp(texels, 9.0, 18.0));
+      float lod = max(0.0, 0.5 * log2(texels / taps));
+      vec2 dir = vec2(1.0, 0.0);
+      for (float i = 0.5; i < taps; i++) {
+        vec2 at = inAtlas(self, uv + dir * sqrt(i / taps) * disc, lod, uTileSize);
+        oDark += textureLod(tDark, at, lod);
+        oLight += textureLod(tLight, at, lod);
+        dir = GOLDEN * dir;
+      }
+      oDark /= taps;
+      oLight /= taps;
+    }
+  `,
+    OUTPUTS
+  )
+}
+
+/**
+ * Puts the picture together. The full-size one shows whatever is in focus, already in the
+ * right order; the blurred sheets go behind it or, if they are nearer, over it.
+ */
+function createCompose() {
+  return pass(
+    {
+      ...ground(),
+      tSharpDark: null,
+      tSharpLight: null,
+      tSoftDark: null,
+      tSoftLight: null,
+      tPlace: null,
+      uTileSize: vec2(),
+      uWindows: null,
+      uSoft: false,
+      uLens: vec2(),
+      uFrame: vec3(),
+      uMiddle: 0
+    },
+    /* glsl */ `
+    ${ATLAS_MAP}
+    ${LENS_BLUR}
+    ${SQUASH}
+    uniform sampler2D tSharpDark, tSharpLight;
+    uniform sampler2D tSoftDark, tSoftLight; // the blurred sheets, each in its tile
+    uniform sampler2D tPlace;
+    uniform vec3 uDark, uDarkTop, uLight, uLightTop;
+    uniform bool uSoft;
+    uniform float uMiddle;
+
+    // The blurred sheets at this pixel
+    vec3 dark[SHEETS];
+    vec3 light[SHEETS];
+    float a[SHEETS]; // coverage
+    float z[SHEETS]; // distance
+    float over[SHEETS]; // 1 = nearer than what is in focus here
+
+    void main() {
+      vec4 sharpDark = texture(tSharpDark, vUv);
+      vec4 sharpLight = texture(tSharpLight, vUv);
+      vec3 sumDark = sharpDark.rgb, sumLight = sharpLight.rgb;
+      float whole = sharpDark.a;
+      float left = 1.0 - whole;
+
+      if (uSoft) {
+        float focusZ = uMiddle + sharpLight.a / max(whole, 1e-4);
+        float nearest = 1e4;
+        for (int j = 0; j < SHEETS; j++) {
+          vec2 at = toTile(j, vUv);
+          a[j] = 0.0;
+          if (!inTile(at)) continue;
+          vec4 d = textureLod(tSoftDark, inAtlas(j, at, 0.0, uTileSize), 0.0);
+          if (d.a < 0.002) continue;
+          a[j] = d.a;
+          vec4 l = textureLod(tSoftLight, inAtlas(j, at, 0.0, uTileSize), 0.0);
+          dark[j] = squash(d.rgb / d.a);
+          light[j] = squash(l.rgb / d.a);
+          z[j] = uMiddle + l.a / d.a;
+          vec4 place = textureLod(tPlace, inAtlas(j, at, 1.0, uTileSize), 1.0);
+          if (place.a > 0.02) nearest = min(nearest, uMiddle + place.r / place.a);
+        }
+
+        float clear = 1.0; // how freely we see what is in focus
+        for (int j = 0; j < SHEETS; j++) {
+          if (a[j] == 0.0) continue;
+          // The share of this sheet that is in the full-size picture: what is in focus, unless hidden
+          float there = sharpness(j, blurAt(z[j])) * (1.0 - smoothstep(0.02, 0.05, (z[j] - nearest) / z[j]));
+          // That share needs no soft edge around its clean outline
+          float fringe = there * (1.0 - smoothstep(0.6, 0.9, a[j]));
+          a[j] *= (1.0 - fringe) / (1.0 - min(whole, a[j] * fringe));
+          over[j] = (1.0 - there) * smoothstep(0.0, 0.04, (focusZ - z[j]) / focusZ);
+          clear *= 1.0 - a[j] * over[j];
+          left *= 1.0 - a[j];
+        }
+        // Nearest first, easing over where two sheets pass through each other
+        sumDark *= clear;
+        sumLight *= clear;
+        float total = whole * clear;
+        for (int j = 0; j < SHEETS; j++) {
+          if (a[j] == 0.0) continue;
+          float share = a[j] * (1.0 - whole * (1.0 - over[j]));
+          for (int k = 0; k < SHEETS; k++) {
+            if (k != j && a[k] > 0.0) share *= 1.0 - a[k] * smoothstep(-0.03, 0.03, (z[j] - z[k]) / z[j]);
+          }
+          sumDark += dark[j] * share;
+          sumLight += light[j] * share;
+          total += share;
+        }
+        float fill = (1.0 - left) / max(total, 1e-4);
+        sumDark *= fill;
+        sumLight *= fill;
+      }
+      oDark = vec4(unsquash(sumDark + left * squash(mix(uDark, uDarkTop, vUv.y))), 1.0);
+      oLight = vec4(unsquash(sumLight + left * squash(mix(uLight, uLightTop, vUv.y))), 1.0);
+    }
+  `,
+    OUTPUTS
+  )
+}

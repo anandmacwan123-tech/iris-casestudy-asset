@@ -6,9 +6,9 @@ import { LOOP_DURATION } from '../timeline/timewarp.js'
 import { Compositor } from './Compositor.jsx'
 import { IrisModel } from './IrisModel.jsx'
 import { AMBIENT } from './config.js'
-import { LOOKS } from './looks.js'
+import { createGlassUniforms } from './glass.js'
+import { SKY } from './looks.js'
 import { cameraPose } from './shots.js'
-import { createSilkUniforms } from './silk.js'
 
 /**
  * R3F canvas for the metrics animation. Frame order per tick:
@@ -16,7 +16,7 @@ import { createSilkUniforms } from './silk.js'
  */
 export function IrisCanvas({ controller, quality, frameloop = 'always', onCreated, onAfterRender, onReady }) {
   // Everything the petals' shader reads, shared by the parts below
-  const silk = useMemo(createSilkUniforms, [])
+  const glass = useMemo(() => ({ meshes: [], uniforms: createGlassUniforms() }), [])
   const gl = useMemo(
     () => ({
       // The flower is anti-aliased in its own buffers
@@ -37,11 +37,11 @@ export function IrisCanvas({ controller, quality, frameloop = 'always', onCreate
       onCreated={onCreated}
       style={{ width: '100%', height: '100%', display: 'block' }}>
       <ControllerTick controller={controller} />
-      <CameraRig controller={controller} silk={silk} />
+      <CameraRig controller={controller} glass={glass} />
       <Suspense fallback={null}>
-        <IrisModel silk={silk} controller={controller} onReady={onReady} />
+        <IrisModel glass={glass} controller={controller} onReady={onReady} />
       </Suspense>
-      <Compositor silk={silk} controller={controller} quality={quality} />
+      <Compositor glass={glass} controller={controller} quality={quality} />
       {onAfterRender && <AfterRender fn={onAfterRender} />}
     </Canvas>
   )
@@ -54,15 +54,16 @@ function ControllerTick({ controller }) {
   return null
 }
 
+const UP = new THREE.Vector3(0, 1, 0)
+const SUN = new THREE.Vector3(...SKY.sun.from).normalize()
 const tmpBuffer = new THREE.Vector2()
-const tmpAngles = new THREE.Euler()
 
 /**
- * Moves the camera between the shots (shots.js) and hands out the rest of what each
- * shot asks for: focus, veins and light. The view is contain-fitted to the drawing
- * buffer, so any aspect ratio (and an export at any size) keeps the 3:4 framing whole.
+ * Moves the camera between the shots (shots.js), focuses the lens, and lets the sun
+ * sway. The view is contain-fitted to the drawing buffer, so any aspect ratio (and an
+ * export at any size) keeps the 3:4 framing whole.
  */
-function CameraRig({ controller, silk }) {
+function CameraRig({ controller, glass }) {
   const camera = useThree((s) => s.camera)
   const gl = useThree((s) => s.gl)
   useFrame(() => {
@@ -70,23 +71,11 @@ function CameraRig({ controller, silk }) {
     camera.position.fromArray(pose.position)
     camera.lookAt(...pose.target)
 
-    silk.uLens.value.x = pose.aperture
-    silk.uLens.value.y = 1 / pose.focus
-    silk.uNearness.value.y = pose.distance
-    silk.uVeins.value = pose.veins
-    silk.uRelief.value = pose.relief
-
-    // The studio lights sway a little, so the sheen keeps gliding over the petals
+    const { uLens, uMiddle, uSun } = glass.uniforms
+    uLens.value.set(pose.aperture, 1 / pose.focus)
+    uMiddle.value = pose.distance
     const phase = (2 * Math.PI * controller.ambient) / LOOP_DURATION
-    const { angle, cycles } = AMBIENT.light
-    tmpAngles.set(angle * 0.6 * Math.sin(phase * (cycles + 1) + 0.8), angle * Math.sin(phase * cycles), 0)
-    for (const [direction, light, { from, color, focus }] of [
-      [silk.uKeyDir, silk.uKey, LOOKS.dark.key],
-      [silk.uFillDir, silk.uFill, LOOKS.dark.fill]
-    ]) {
-      direction.value.fromArray(from).normalize().applyEuler(tmpAngles)
-      light.value.set(...color.map((c) => c * pose.sheen), focus)
-    }
+    uSun.value.copy(SUN).applyAxisAngle(UP, AMBIENT.light.angle * Math.sin(phase * AMBIENT.light.cycles))
 
     gl.getDrawingBufferSize(tmpBuffer)
     const aspect = tmpBuffer.x / Math.max(1, tmpBuffer.y)

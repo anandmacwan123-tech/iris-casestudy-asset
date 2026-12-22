@@ -8,7 +8,7 @@ A slow, ~50 s loop that walks through three parameters of the flower. It is the 
 | --- | --- |
 | **Focus** | A close-up with something near, something far and room in between: petals fill the left, one tall leaf stands far behind on the right, and the slider crosses the gap. It racks focus from the upright petal over the heart to the leaf, like a real camera: blur follows the difference in dioptres (1 / distance), so control is finest up close. |
 | **Bloom** | The one moment to see the flower whole: straight on and centered, like a botanical plate. The flower folds into a bud with air around it, then the slider slowly opens it. The camera only moves closer as the petals settle, so they stay inside the lens all the way. When you drag the slider, the flower eases after your finger. |
-| **Color** | A macro of a single petal, sweeping from the heart across the whole lens, close enough for its folds and veins to carry the light and the dark. The toggle, a round knob in a frosted container, crossfades the lens from the Light to the Dark look. The controls stay dark throughout, and turn cream only as the lens goes dark. |
+| **Color** | A macro of a single petal, sweeping from the heart across the whole lens, close enough for its folds to carry the light and the dark, with the colorful heart below the toggle. The toggle, a round knob in a frosted container, crossfades the lens from the Light to the Dark look. The controls stay dark throughout, and turn cream only as the lens goes dark. |
 
 In every step the small ring grows into a **lens of liquid glass**. The image is clear in the middle; close to the rim it is stretched outwards and splits into colors, and the ring's own line melts away. Outside the lens the flower stays in its Dark look, under a deep blur that fades in as the lens opens.
 
@@ -18,7 +18,7 @@ The words keep one size. While a step is open only its own word stays; the other
 
 ## Behavior
 
-- **Autoplay.** The Figma timeline loops on its own, and nothing ever stands fully still: petals flutter, the flower leans in a breeze, the light glides over it. In a close-up, where every movement is magnified, the flower moves less.
+- **Autoplay.** The Figma timeline loops on its own, and nothing ever stands fully still: petals flutter, the flower leans in a breeze, the sunlight glides over it. In a close-up, where every movement is magnified, the flower moves less.
 - **Interactive.** Click **FOCUS / BLOOM / COLOR** to go to a step. While a step is open, point at the bottom row (or tap it) to bring the other words back. Drag the slider, or click the toggle, to take over. After about 8 s idle it blends back into autoplay.
 - **Keyboard and screen readers.** Hidden native controls mirror the canvas UI (Tab to reveal them).
 - **Slower computers.** If frames take too long, the flower is rendered at a lower resolution; words and controls stay sharp. Exports always use full quality.
@@ -28,7 +28,7 @@ The words keep one size. While a step is open only its own word stays; the other
 | Route | What |
 | --- | --- |
 | `/` | The animation |
-| `/record` | The animation plus a panel that exports one seamless loop as **MP4 / WebM** in any **aspect ratio** (3:4 Figma, 4:5, 9:16, 1:1, 4:3, 16:9 or free), at preset sizes or a **custom width × height**, 24/30/60 fps. The stage previews the chosen frame. Rendering is frame-stepped and deterministic at high quality, so it runs slower than real time. MP4 opens everywhere, WebM keeps the finest veins. Needs WebCodecs (Chrome / Edge / Safari 17+). |
+| `/record` | The animation plus a panel that exports one seamless loop as **MP4 / WebM** in any **aspect ratio** (3:4 Figma, 4:5, 9:16, 1:1, 4:3, 16:9 or free), at preset sizes or a **custom width × height**, 24/30/60 fps. The stage previews the chosen frame. Rendering is frame-stepped and deterministic at high quality, so it runs slower than real time. MP4 opens everywhere, WebM keeps the finest gradients. Needs WebCodecs (Chrome / Edge / Safari 17+). |
 | `/lab` | The original Glass Texture Lab (Leva controls). Docs: [`src/lab/README.md`](src/lab/README.md) |
 | `/lab/record` | The lab's record studio |
 
@@ -91,11 +91,12 @@ src/
       controller.js         autoplay / seek / hold / frozen, user overrides, blends
     overlay/drawOverlay.js  rings, words, slider and toggle (2D canvas)
     scene/
-      shots.js              the camera: a framing, focus and texture for each step, and why
+      shots.js              the camera: a framing and focus for each step, and why
       config.js             lens, blur, ambient motion, quality (tuning lives here)
-      looks.js              Light + Dark colors (dye, ground, studio lights)
-      silk.js               the petals: thin sheets that add up, veins, depth of field
-      silkRenderer.js       sheets → five focus layers → blur → both looks
+      looks.js              the glass, the Light + Dark colors, the sky it reflects
+      glass.js              one petal: how it bends, splits, mirrors and glows
+      glassRenderer.js      all of them together: light between petals, both looks, depth of field
+      windows.js            which part of the frame each petal's picture shows
       IrisModel.jsx         the skinned iris: bloom, flutter, breeze
       bloomClip.js          the GLB's bloom, re-timed to open at one calm pace
       smoothGeometry.js     rounds the low-poly petals for the close-ups
@@ -109,11 +110,16 @@ src/
 
 ### The flower
 
-Every petal and leaf is one thin sheet of translucent silk (`scene/silk.js`). A sheet doesn't draw a color. It adds up two things per pixel: how much light it takes away from what is behind it (Light look), and the light it gives off itself (Dark look). Only then are the sums turned into color, once for each look. This is what keeps the picture clean:
+Every petal, leaf and stem is a thick, slightly frosted sheet of glass, with the values of the original lab: it bends what is behind it, splits it into color, reflects the sky and glows at its edges. Petals that touch mirror each other again and again. That is where the ultramarine of the Light look and the pastel pools of the Dark look come from.
 
-- **Order doesn't matter in a sum.** Petals can fold, cross and overlap freely. There is no sorting, no refraction of one petal in another, and no noise to filter out.
-- **Depth of field is exact.** Each bit of petal goes to one or two of five layers by how far out of focus it is. Every layer gets its own lens-shaped blur, and the layers are added back together, so nothing bleeds or cuts off at a petal's edge.
-- **Veins are drawn, not textured.** They fan out from the root of a petal and fork as it widens, so they stay hairlines at any zoom and fade out before they would flicker.
+The lab looks that up at random spots of the previous frame, which shows as grain, dark blocks and stray streaks. Here `scene/glassRenderer.js` works it out for every frame from scratch, with nothing random in it:
+
+- **Each petal has its own picture.** All sheets are drawn side by side into one atlas, so a petal always knows what is behind it, even where another one covers it. The picture is cut to the petal's size on screen, so small petals get as much detail as large ones.
+- **The light between petals is solved, not guessed.** First exactly, for two flat sheets mirroring each other, then with a few real bounces that bend and split it.
+- **Refraction follows the ray.** Every point looks through the glass in 16 even steps from the least bent color (red) to the most bent (blue), so edges fan out smoothly.
+- **Depth of field is per petal.** Each one blurs by itself, hidden parts included, and they are put back together nearest first, like in a real camera. What is in focus comes from a full-size, anti-aliased picture.
+
+The sky is a soft blue dome with one low sun instead of the lab's photo, whose thin orange horizon left copper streaks on the petals.
 
 ### Time
 
@@ -140,15 +146,15 @@ The labels use **GT Planar Light**, from `public/fonts/GT-Planar-Light-Trial.otf
 
 | What | Where |
 | --- | --- |
-| Zoom, crop, focus point, depth of field, veins and light of each step | `SHOTS` in `scene/shots.js` |
+| Zoom, crop, focus point and depth of field of each step | `SHOTS` in `scene/shots.js` |
 | When the camera moves between steps | `SHOT_TIMING` in `timeline/tracks.js` |
 | Pace: overall, camera moves, bloom | `PLAYBACK_RATE` in `timeline/tracks.js`, `TIME_WARPS` in `timeline/timewarp.js` |
-| Glass: how far it bends, color split | `GLASS` in `scene/config.js` |
+| Petal glass: how far it bends, color split, frost, how much petals mirror each other | `PETAL_GLASS` in `scene/looks.js` |
+| Lens and toggle glass: how far it bends, color split | `GLASS` in `scene/config.js` |
 | Blur outside the lens | `WINDOW_LOOK.outsideBlurLevel` in `scene/config.js` |
 | Flutter, breeze, breathing, gliding light | `AMBIENT` in `scene/config.js` |
 | Bud and open poses | `BLOOM_POSES` in `scene/config.js` |
 | How the words blur out | `labelBlur`, `labelOpacity` in `overlay/drawOverlay.js` |
-| Dark and Light colors, studio lights | `LOOKS` in `scene/looks.js` |
-| Vein pattern; how deeply each part of the flower is dyed | `veins()` and `PARTS` in `scene/silk.js` |
+| Dark and Light colors; sky and sun | `LOOKS`, `SKY` in `scene/looks.js` |
 | Slider and toggle: size, how milky the container is | `SLIDER`, `TOGGLE` in `timeline/tracks.js` |
 | Live and export quality | `QUALITY` in `scene/config.js` |
