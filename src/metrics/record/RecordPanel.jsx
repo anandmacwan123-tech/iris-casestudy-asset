@@ -93,6 +93,8 @@ export function RecordPanel({ controller, getThree, enterExportQuality, exitExpo
     setError(null)
     cancelRef.current = false
     setProgress(0)
+    // Dev helper: /record?frames=12&from=30 exports a short clip (from second 30) to check the output
+    const params = new URLSearchParams(window.location.search)
     try {
       await exportLoop({
         three,
@@ -104,8 +106,8 @@ export function RecordPanel({ controller, getThree, enterExportQuality, exitExpo
         fps,
         format,
         onProgress: setProgress,
-        // Dev helper: /record?frames=12 exports a short clip to smoke-test the encoder
-        maxFrames: Number(new URLSearchParams(window.location.search).get('frames')) || 0,
+        maxFrames: Number(params.get('frames')) || 0,
+        startAt: Number(params.get('from')) || 0,
         shouldCancel: () => cancelRef.current
       })
     } catch (err) {

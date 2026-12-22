@@ -19,23 +19,6 @@ export const PLAYBACK_RATE = 0.6
 /** Figma frame the overlay is authored in (CSS px). */
 export const FRAME = { width: 768, height: 1024 }
 
-const windowKeys = (lo, hi) => [
-  [0, lo],
-  [16.188, lo, F],
-  [20.366, hi],
-  [28.721, hi, F],
-  [30.757, lo],
-  [45.065, lo, F],
-  [49.295, hi],
-  [57.493, hi, F],
-  [59.53, lo],
-  [75.091, lo, F],
-  [79.321, hi],
-  [88.251, hi, F],
-  [90.287, lo],
-  [100, lo]
-]
-
 const RING_TRAVEL_Y = -748.791
 
 /** Grow/shrink keys shared by a ring's size, border and translate. */
@@ -48,48 +31,43 @@ const ringGrowKeys = (a, b, c, d, lo, hi) => [
   [100, lo]
 ]
 
-const labelScaleKeys = (a, b, c, d, lo, hi) => ringGrowKeys(a, b, c, d, lo, hi)
-
-const OPACITY_FOCUS = [
+/**
+ * A word and its small ring: 1 = sharp, 0 = blurred away. All three show while
+ * the flower rests; from then on only the active one stays. The others blur out
+ * as the carousel moves off them and blur back in when it is their turn.
+ */
+const FOCUS_ON = [
   [0, 1],
-  [34.099, 1, F],
-  [38.966, 0.22],
-  [63.123, 0.22, F],
-  [68, 0.66],
-  [93.144, 0.66, F],
-  [98.418, 1],
+  [34.4, 1, F],
+  [39.4, 0],
+  [93.4, 0, F],
+  [98.9, 1],
   [100, 1]
 ]
 
-const OPACITY_BLOOM = [
+const BLOOM_ON = [
   [0, 1],
-  [5.483, 1, F],
-  [10.141, 0.66],
-  [34.099, 0.66, F],
-  [38.966, 1],
-  [63.123, 1, F],
-  [68, 0.66],
-  [93.144, 0.66, F],
-  [98.418, 1],
+  [5.8, 1, F],
+  [10.9, 0],
+  [32.4, 0, F],
+  [37.1, 1],
+  [63.4, 1, F],
+  [68.4, 0],
+  [93.8, 0, F],
+  [99.3, 1],
   [100, 1]
 ]
 
-const OPACITY_COLOUR = [
+const COLOR_ON = [
   [0, 1],
-  [5.483, 1, F],
-  [10.141, 0.66],
-  [34.099, 0.66, F],
-  [38.966, 0.22],
-  [63.123, 0.22, F],
-  [68, 1],
+  [6.1, 1, F],
+  [11.2, 0],
+  [61.6, 0, F],
+  [66.3, 1],
   [100, 1]
 ]
 
 export const TRACKS = {
-  /** Window · background blur (44:91) + Window · inverted flower (44:92). */
-  windowOpacity: windowKeys(0, 1),
-  windowScale: windowKeys(0.985, 1),
-
   /** Metric rings · carousel (44:168) — also drives the labels' translateX. */
   carouselX: [
     [0, 0],
@@ -109,27 +87,19 @@ export const TRACKS = {
   focusRingBorder: ringGrowKeys(8.407, 14.58, 30.757, 35.248, 0.5, 1.65),
   focusRingTx: ringGrowKeys(8.407, 14.58, 30.757, 35.248, 0, -373),
   focusRingTy: ringGrowKeys(8.407, 14.58, 30.757, 35.248, 0, RING_TRAVEL_Y),
-  focusOpacity: OPACITY_FOCUS,
+  focusOn: FOCUS_ON,
 
   bloomRingSize: ringGrowKeys(37.107, 43.556, 59.535, 64.282, 20, 766),
   bloomRingBorder: ringGrowKeys(37.107, 43.556, 59.535, 64.282, 0.5, 1.65),
   bloomRingTx: ringGrowKeys(37.107, 43.556, 59.535, 64.282, 0, -373),
   bloomRingTy: ringGrowKeys(37.107, 43.556, 59.535, 64.282, 0, RING_TRAVEL_Y),
-  bloomOpacity: OPACITY_BLOOM,
+  bloomOn: BLOOM_ON,
 
-  colourRingSize: ringGrowKeys(66.36, 73.034, 90.397, 94.517, 20, 766),
-  colourRingBorder: ringGrowKeys(66.36, 73.034, 90.397, 94.517, 0.5, 1.65),
-  colourRingTx: ringGrowKeys(66.36, 73.034, 90.397, 94.517, 0, -373),
-  colourRingTy: ringGrowKeys(66.36, 73.034, 90.397, 94.517, 0, RING_TRAVEL_Y),
-  colourOpacity: OPACITY_COLOUR,
-
-  // Labels (40:1803 FOCUS / 40:1801 BLOOM / 40:1802 COLOUR): 17px → 34px.
-  focusLabelScale: labelScaleKeys(8.95, 15.123, 30.757, 35.248, 1, 2),
-  focusLabelTy: labelScaleKeys(8.95, 15.123, 30.757, 35.248, 0, 2.333),
-  bloomLabelScale: labelScaleKeys(37.65, 44.099, 59.535, 64.282, 1, 2),
-  bloomLabelTy: labelScaleKeys(37.65, 44.099, 59.535, 64.282, 0, 2.333),
-  colourLabelScale: labelScaleKeys(66.909, 73.582, 90.397, 94.517, 1, 2),
-  colourLabelTy: labelScaleKeys(66.909, 73.582, 90.397, 94.517, 0, 2.333),
+  colorRingSize: ringGrowKeys(66.36, 73.034, 90.397, 94.517, 20, 766),
+  colorRingBorder: ringGrowKeys(66.36, 73.034, 90.397, 94.517, 0.5, 1.65),
+  colorRingTx: ringGrowKeys(66.36, 73.034, 90.397, 94.517, 0, -373),
+  colorRingTy: ringGrowKeys(66.36, 73.034, 90.397, 94.517, 0, RING_TRAVEL_Y),
+  colorOn: COLOR_ON,
 
   /** Slider · Focus and Blossm (43:239). */
   sliderOpacity: [
@@ -168,7 +138,7 @@ export const TRACKS = {
     [100, 437]
   ],
 
-  /** Slider · Colour (43:285) — light/dark toggle. */
+  /** Slider · Color (43:285) — light/dark toggle. */
   toggleOpacity: [
     [0, 0],
     [70.407, 0, F],
@@ -189,29 +159,46 @@ export const TRACKS = {
     [80.052, 0, IO],
     [85.99, 50],
     [100, 50]
-  ],
-  toggleLightOpacity: [
-    [0, 1, STEP],
-    [83.018, 0.5],
-    [100, 0.5]
-  ],
-  toggleDarkOpacity: [
-    [0, 0.5, STEP],
-    [83.018, 1],
-    [100, 1]
   ]
 }
 
+/**
+ * When the camera glides into (`in`) and out of (`out`) each mode's own framing,
+ * in percent. The shots themselves are in scene/shots.js. Neighbours overlap, so
+ * the camera moves from one close-up to the next with a slight pull-back instead
+ * of returning to the wide shot. Color eases out across the loop seam.
+ */
+export const SHOT_TIMING = {
+  focus: { in: [4.2, 17.5], out: [29.6, 42] },
+  bloom: { in: [30.4, 44.2], out: [58.6, 71.5] },
+  color: { in: [59.4, 74.6], out: [89.2, 102.6] }
+}
+
 /** Slider geometry in frame px. */
-export const SLIDER = { left: 95, centerY: 512, width: 578, thumbOffset: 112 }
-export const TOGGLE = { trackLeft: 359, width: 50, lightLeft: 209, darkLeft: 513, labelCapTop: 507 }
+export const SLIDER = { left: 95, centerY: 512, width: 578 }
+
+/**
+ * Light / dark toggle (new design, 162:1488): a 20px knob on a thin track inside
+ * a glass pill. The pill is centred on the track so both ends have equal room.
+ */
+export const TOGGLE = {
+  trackLeft: 359,
+  width: 50,
+  knob: 20,
+  pill: { width: 83.77, height: 39.26 },
+  lightLeft: 209,
+  darkLeft: 513,
+  labelCapTop: 507,
+  /** Opacity of the word that isn't selected, and of the track. */
+  dim: 0.3,
+  track: 0.2,
+  /** How milky the container turns on the Light flower, to keep the dark knob clear. */
+  milk: 0.45
+}
 /** Rings rest at `top`; a growing ring travels `travelY` up to the window. */
 export const RING = { top: 877.79, size: 20, travelY: RING_TRAVEL_Y }
 export const LABEL = { capTop: 945.17, size: 17 }
 export const WINDOW = { centerX: 384, centerY: 512, radius: 383 }
-
-/** Slider fractions (progress / track width) at the Figma rest + end keys. */
-export const SLIDER_FRAC_START = 112 / 578
 
 /**
  * Metric segments. `entry` = carousel starts moving to it, `hold` = where the
@@ -220,7 +207,7 @@ export const SLIDER_FRAC_START = 112 / 578
 export const SEGMENTS = [
   { id: 'focus', label: 'FOCUS', offset: -210, entry: 5.483, hold: 28.7 },
   { id: 'bloom', label: 'BLOOM', offset: 0, entry: 34.099, hold: 57.45 },
-  { id: 'colour', label: 'COLOUR', offset: 210, entry: 63.123, hold: 88.2 }
+  { id: 'color', label: 'COLOR', offset: 210, entry: 63.123, hold: 88.2 }
 ]
 
 export const pctToSeconds = (pct) => (pct / 100) * LOOP_SECONDS

@@ -2,34 +2,73 @@ import { Fragment, useEffect, useLayoutEffect, useMemo } from 'react'
 import { createPortal, useFrame } from '@react-three/fiber'
 import { MeshTransmissionMaterial, useAnimations, useGLTF } from '@react-three/drei'
 import * as THREE from 'three'
-import { LOOP_SECONDS } from '../timeline/tracks.js'
-import { clamp01, lerp } from '../timeline/easing.js'
-import { AMBIENT, BLOOM, IRIS_ANIM_DURATION, MODEL } from './config.js'
+import { LOOP_DURATION } from '../timeline/timewarp.js'
+import { clamp01 } from '../timeline/easing.js'
+import { makeBloomClip } from './bloomClip.js'
+import { AMBIENT, BLOOM_POSES, MODEL } from './config.js'
+import { createRimMaterial, refineGlass } from './glass.js'
 import { LOOKS } from './looks.js'
+import { smoothSkinnedGeometry } from './smoothGeometry.js'
 
 const MODEL_URL = '/Iris_animated.glb'
 
-/** Slider fraction → GLB open time (bud → fully open). */
-export function bloomCurve(frac) {
-  const u = clamp01((frac - BLOOM.sliderFrom) / (BLOOM.sliderTo - BLOOM.sliderFrom))
-  // Slow through the middle of the clip, where the petals actually move
-  const even = u + (BLOOM.evenness * Math.sin(2 * Math.PI * u)) / (2 * Math.PI)
-  return lerp(BLOOM.bud, BLOOM.open, even)
+/**
+ * Petal and leaf bone chains, root → tip (the GLB's own rig). Each gets a small
+ * travelling flutter on top of the bloom animation.
+ */
+const FLUTTER_CHAINS = [
+  ['Bone025', 'Bone026', 'Bone029'],
+  ['Bone', 'Bone001', 'Bone004'],
+  ['Bone010', 'Bone011', 'Bone014'],
+  ['Bone020', 'Bone021', 'Bone024'],
+  ['Bone015', 'Bone016', 'Bone019'],
+  ['Bone005', 'Bone006', 'Bone009'],
+  ['Bone031', 'Bone032', 'Bone033'],
+  ['Bone037', 'Bone038', 'Bone039']
+]
+const flutterEuler = new THREE.Euler()
+const flutterQuat = new THREE.Quaternion()
+
+function findFlutterBones(scene) {
+  return FLUTTER_CHAINS.flatMap((names, chain) =>
+    names.map((name, link) => {
+      const bone = scene.getObjectByName(name)
+      return bone && { bone, base: bone.quaternion.clone(), chain, link }
+    })
+  ).filter(Boolean)
 }
 
-export function bloomAnimTime(s) {
-  return lerp(BLOOM.rest, bloomCurve(s.bloomAnimFrac ?? s.bloomFrac), s.bloomWeight)
+// `phase` runs 0 → 2π once per loop; every term is a whole number of cycles
+
+/** Openness with the open flower's slow breathing on top. */
+function breathing(open, phase) {
+  const { depth, cycles } = AMBIENT.breath
+  return clamp01(open - depth * open * open * (0.5 - 0.5 * Math.cos(phase * cycles)))
+}
+
+function flutter(joints, phase) {
+  const { angle, cycles } = AMBIENT.flutter
+  for (const { bone, chain, link } of joints) {
+    const offset = chain * 2.4 - link * 0.8 // each petal on its own beat, the tip trailing the root
+    const reach = angle * [0.35, 0.8, 1][link]
+    flutterEuler.set(
+      reach * (Math.sin(phase * cycles + offset) + 0.45 * Math.sin(phase * (cycles + 3) + offset * 1.7)),
+      0,
+      reach * 0.6 * Math.sin(phase * (cycles - 1) + offset * 1.3)
+    )
+    bone.quaternion.multiply(flutterQuat.setFromEuler(flutterEuler))
+  }
 }
 
 /**
  * Skinned glass iris (lab's GlassMuse): every mesh is bare MTM fed by its own
- * hide-self FBO, plus an additive Fresnel rim. The Compositor owns all
+ * hide-self captures, plus an additive Fresnel rim. The Compositor owns all
  * rendering — this component only builds materials and registers them.
  */
 export function IrisModel({ registry, controller, quality, onReady }) {
   const { scene, animations } = useGLTF(MODEL_URL)
-  const { actions, mixer, names } = useAnimations(animations, scene)
-  const clipName = actions?.Action ? 'Action' : names?.[0]
+  const clips = useMemo(() => [makeBloomClip(THREE.AnimationClip.findByName(animations, 'Action'), BLOOM_POSES)], [animations])
+  const { actions, mixer } = useAnimations(clips, scene)
   const sway = useMemo(() => new THREE.Group(), [])
 
   const meshes = useMemo(() => {
@@ -37,19 +76,30 @@ export function IrisModel({ registry, controller, quality, onReady }) {
     scene.traverse((child) => {
       if (!child.isMesh) return
       child.frustumCulled = false
+      // Round the low-poly outlines for the close-ups (once: the GLTF is cached).
+      // The refraction captures get a lighter version; the Compositor swaps them.
+      if (child.isSkinnedMesh && !child.userData.detail) {
+        const source = child.geometry
+        child.userData.detail = {
+          full: smoothSkinnedGeometry(source, MODEL.smoothing),
+          capture: smoothSkinnedGeometry(source, MODEL.captureSmoothing)
+        }
+        child.geometry = child.userData.detail.full
+      }
       out.push(child)
     })
     return out
   }, [scene])
 
+  const joints = useMemo(() => findFlutterBones(scene), [scene])
+
   useEffect(() => {
-    const action = clipName && actions?.[clipName]
+    const action = actions.Bloom
     if (!action) return
     action.reset()
     action.play()
     action.paused = true
-    action.clampWhenFinished = true
-  }, [actions, clipName])
+  }, [actions])
 
   useEffect(() => {
     onReady?.()
@@ -57,23 +107,28 @@ export function IrisModel({ registry, controller, quality, onReady }) {
 
   useFrame(() => {
     const s = controller.state
-    const action = clipName && actions?.[clipName]
-    if (mixer && action) {
-      const t = Math.min(Math.max(0, bloomAnimTime(s)), Math.min(IRIS_ANIM_DURATION, action.getClip().duration))
+    // One turn per loop: whole cycles of it keep exported videos seamless
+    const phase = (2 * Math.PI * controller.ambient) / LOOP_DURATION
+    const action = actions.Bloom
+    if (action) {
+      // The mixer skips bones whose value didn't change, so take last frame's
+      // flutter off first and add this frame's on top of the clean pose
+      for (const j of joints) j.bone.quaternion.copy(j.base)
       action.enabled = true
       action.paused = false
-      action.time = t
+      action.time = breathing(s.openness, phase)
       action.weight = 1
       mixer.update(1e-6)
       action.paused = true
+      for (const j of joints) j.base.copy(j.bone.quaternion)
+      flutter(joints, phase)
     }
 
-    // Breeze sway — integer cycles per loop so exported videos loop seamlessly
-    const w = (2 * Math.PI * controller.ambient) / LOOP_SECONDS
+    // The whole flower leans in a slow breeze, pivoting at the foot of the stem
     const k = AMBIENT.breezeStrength
-    sway.rotation.x = Math.sin(w * 3 + 0.4) * k * 0.9
-    sway.rotation.z = Math.sin(w * 4) * k * 1.15
-    sway.rotation.y = Math.sin(w) * k * 0.55
+    sway.rotation.x = (Math.sin(phase * 4 + 0.4) + 0.4 * Math.sin(phase * 7 + 1.9)) * k * 0.8
+    sway.rotation.z = (Math.sin(phase * 5) + 0.35 * Math.sin(phase * 9 + 0.7)) * k
+    sway.rotation.y = Math.sin(phase * 2) * k * 1.6
   }, -1)
 
   return (
@@ -91,29 +146,30 @@ export function IrisModel({ registry, controller, quality, onReady }) {
   )
 }
 
+const makeCapture = () =>
+  new THREE.WebGLRenderTarget(32, 32, {
+    depthBuffer: true,
+    type: THREE.HalfFloatType,
+    generateMipmaps: true,
+    minFilter: THREE.LinearMipmapLinearFilter,
+    magFilter: THREE.LinearFilter
+  })
+
 function GlassMesh({ host, registry, samples }) {
-  const fbo = useMemo(
-    () =>
-      new THREE.WebGLRenderTarget(32, 32, {
-        depthBuffer: true,
-        type: THREE.HalfFloatType,
-        generateMipmaps: true,
-        minFilter: THREE.LinearMipmapLinearFilter,
-        magFilter: THREE.LinearFilter
-      }),
-    []
-  )
+  // What this mesh sees behind itself, one capture per look
+  const captures = useMemo(() => ({ dark: makeCapture(), light: makeCapture() }), [])
 
   useLayoutEffect(() => {
     const entry = registry.glass.get(host) ?? {}
     entry.host = host
-    entry.fbo = fbo
+    entry.captures = captures
     registry.glass.set(host, entry)
     return () => {
       registry.glass.delete(host)
-      fbo.dispose()
+      captures.dark.dispose()
+      captures.light.dispose()
     }
-  }, [host, fbo, registry])
+  }, [host, captures, registry])
 
   const g = LOOKS.dark.glass
   return createPortal(
@@ -122,6 +178,7 @@ function GlassMesh({ host, registry, samples }) {
       ref={(m) => {
         const entry = registry.glass.get(host)
         if (entry) entry.material = m
+        if (m) refineGlass(m, samples)
       }}
       attach="material"
       side={THREE.DoubleSide}
@@ -142,7 +199,7 @@ function GlassMesh({ host, registry, samples }) {
       color={g.color}
       reflectivity={g.reflectivity}
       transmissionSampler={false}
-      buffer={fbo.texture}
+      buffer={captures.dark.texture}
     />,
     host
   )
@@ -185,50 +242,6 @@ function FresnelRims({ meshes, registry }) {
     }
   }, [meshes, registry])
   return null
-}
-
-function createRimMaterial({ color, power, strength }) {
-  return new THREE.ShaderMaterial({
-    uniforms: {
-      uColor: { value: new THREE.Color(color) },
-      uPower: { value: power },
-      uStrength: { value: strength }
-    },
-    vertexShader: /* glsl */ `
-      #include <common>
-      #include <skinning_pars_vertex>
-      varying vec3 vNormal;
-      varying vec3 vViewDir;
-      void main() {
-        #include <skinbase_vertex>
-        #include <beginnormal_vertex>
-        #include <skinnormal_vertex>
-        #include <defaultnormal_vertex>
-        #include <begin_vertex>
-        #include <skinning_vertex>
-        #include <project_vertex>
-        vNormal = normalize(transformedNormal);
-        vViewDir = normalize(-mvPosition.xyz);
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform vec3 uColor;
-      uniform float uPower;
-      uniform float uStrength;
-      varying vec3 vNormal;
-      varying vec3 vViewDir;
-      void main() {
-        float fres = pow(1.0 - abs(dot(normalize(vNormal), normalize(vViewDir))), uPower);
-        float a = clamp(fres * uStrength, 0.0, 1.0);
-        gl_FragColor = vec4(uColor * a, a);
-      }
-    `,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
-    toneMapped: false
-  })
 }
 
 useGLTF.preload(MODEL_URL, false)

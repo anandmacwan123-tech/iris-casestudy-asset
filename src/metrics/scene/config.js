@@ -1,82 +1,100 @@
 /**
  * Tunables for the case-study animation. Everything the timeline maps onto the
  * 3D flower lives here so it can be adjusted without touching the renderer.
+ * Camera framings are in shots.js, colors in looks.js.
  */
 
-/** GLB clip — usable 0–5s (closed ≈ 0, open ≈ 5), same as the lab. */
-export const IRIS_ANIM_DURATION = 5
-
-export const MODEL = { scale: 8, y: -3.4, rotationY: Math.PI / 4 }
-
-/** Camera poses: rest matches the Figma frame; Bloom pulls the flower to centre stage. */
-export const CAMERA = {
-  rest: { position: [2.4, 1.83, 2.3], target: [-0.7, 0.35, -0.6], fov: 58 },
-  bloom: { position: [3.3, 2.6, 4.1], target: [0.4, 1.25, 1.4], fov: 45 }
+export const MODEL = {
+  scale: 8,
+  y: -3.4,
+  rotationY: Math.PI / 4,
+  /** Subdivision levels that round the low-poly petals: as seen, and as seen through other petals. */
+  smoothing: 2,
+  captureSmoothing: 1
 }
 
 /**
- * Bloom: animTime = mix(rest, bloomCurve(sliderFrac), bloomWeight).
- * Slider fractions run 112/578 (start) → 465/578 (peak) → 437/578 (settle).
+ * Moments of the GLB's own bloom (seconds) the flower glides through, bud → open,
+ * spaced so that it moves at one calm pace (bloomClip.js).
  */
-export const BLOOM = {
-  rest: 5,
-  bud: 3.35,
-  open: 4.7,
-  sliderFrom: 112 / 578,
-  sliderTo: 465 / 578,
-  /**
-   * The GLB does most of its unfolding between ~3.8s and ~4.2s. Spend more of the
-   * slider there (0 = linear) so the petals open at an even, unhurried pace.
-   */
-  evenness: 0.6
-}
+export const BLOOM_POSES = [3.35, 3.53, 3.75, 3.88, 3.99, 4.1, 5]
 
 /**
- * Focus: a thin-lens camera. The slider racks the focal plane from the nearest
- * petals (left) to the far leaves (right); everything else blurs in proportion
- * to its circle of confusion, |d − focus| / d, like a real lens.
- * Distances are camera-space units for the resting camera (the flower's visible
- * geometry spans ≈ 1.3–4.7, most of it 1.8–3.9).
+ * Depth of field, a thin-lens camera. How shallow it is (`aperture`) and what it
+ * focuses on belong to each shot (shots.js); these are the shared limits, as
+ * blur radii in px of a 1024px-tall frame.
  */
-export const FOCUS = {
-  /** Focal distance at slider start (112/578) and at slider peak (465/578). */
-  nearDist: 1.8,
-  farDist: 3.9,
-  /**
-   * Aperture, as the blur radius (px of a 1024px-tall frame) of something at
-   * infinity. Bigger = shallower depth of field.
-   */
-  maxBlurPx: 20,
-  /** Blur radius (px) still read as sharp — the in-focus zone. */
-  sharpPx: 0.6
+export const LENS = {
+  /** Blur radius still read as sharp — the in-focus zone. */
+  sharpPx: 0.6,
+  /** Largest blur, for things almost touching the lens. */
+  maxPx: 36
 }
 
 /** The lab's resting focus portal: sharp centre, soft edges (RECORD_LOOK). */
 export const REST_PORTAL = { circle: 0.66, centerY: 0.5, feather: 0.4, blurLevel: 1.8 }
 
 /**
- * Blur pyramid: level n ≈ a Kawase blur of radius ~1.5·2ⁿ px at a 1024px-tall
- * frame. Radii scale with the output height, so a 4K export blurs exactly like
- * the 1024px preview.
+ * Blur pyramid: level n ≈ a blur of radius 1.5·(2ⁿ − 1) px at a 1024px-tall
+ * frame (3 ≈ 10px, 4 ≈ 22px, 5 ≈ 46px). Radii scale with the output height, so a
+ * 4K export blurs exactly like the 1024px preview.
  */
-// `levels` is fixed at 4 by the composite shader.
-export const BLUR = { referenceHeight: 1024, levels: 4, offset: 1.45, levelRadiusPx: 1.5 }
+// `levels` is fixed at 5 by the composite shader.
+export const BLUR = { referenceHeight: 1024, levels: 5, offset: 1.45 }
 
-/** Magnifying-glass window. */
+/** Everything outside the circle. */
 export const WINDOW_LOOK = {
-  /** Crisp edge: anti-aliasing width in plate pixels (sits under the ring stroke). */
+  /** Crisp edge: anti-aliasing width in plate pixels. */
   edgePx: 1.25,
-  /** Blur level outside the window once fully open (see BLUR); grows in as it opens. */
-  outsideBlurLevel: 3
+  /** Blur level outside the circle once fully open (see BLUR); grows in as it opens. */
+  outsideBlurLevel: 4.4
 }
 
-/** Loop-periodic ambient motion (integer cycles per loop → seamless video loops). */
+/**
+ * Liquid glass, measured from Figma's own render of the mockup (162:1493 and
+ * 162:1488: refraction 1, depth 100, dispersion 1). The middle of the glass is
+ * clear; within `band` px of the rim the image is pulled inwards by up to `bend`
+ * px, which folds it back on itself. Sizes are Figma px at full size.
+ */
+export const GLASS = {
+  lens: { band: 56, bend: 78 },
+  /** Toggle container: smaller, and frosted (Figma frost 5 ≈ blur level 2). */
+  pill: { band: 14, bend: 11, frostLevel: 2 },
+  /** On a small, growing ring the band takes up to this much of the radius: a bead of glass. */
+  maxBandOfRadius: 0.6,
+  /**
+   * Dispersion: red bends this much more than green, blue this much less. Wider
+   * than Figma's own 1.14 / 0.87, so the color split still shows on a moving flower.
+   */
+  red: 1.26,
+  blue: 0.76,
+  /** Light on the rim: angle it comes from (deg, 0 = right, 90 = down) and brightness. */
+  light: { angle: 232, spread: 58, strength: 0.52 }
+}
+
+/** The toggle's container opens a little as it fades in, together with its track. */
+export const pillGrowth = (s) => 0.86 + (0.14 * (s.toggleTrackScale - 0.75)) / 0.25
+
+/** Loop-periodic ambient motion (whole cycles per ~50s loop → seamless video loops). */
 export const AMBIENT = {
-  envSwing: 0.3,
-  breezeStrength: 0.01
+  /** Times the light circles the flower per loop: it keeps the glass colors gliding. */
+  lightTurns: 1,
+  /** The whole flower leaning in a breeze (radians, from the foot of the stem). */
+  breezeStrength: 0.018,
+  /** Each petal flexing on its own beat (radians at the tip). */
+  flutter: { angle: 0.05, cycles: 5 },
+  /** The open flower breathing: how far it closes (of a full bloom), cycles per loop. */
+  breath: { depth: 0.06, cycles: 4 },
+  /** Camera float in degrees. */
+  float: { azimuth: 1.6, elevation: 1 }
 }
 
+/**
+ * `fboScale` sizes the refraction captures against the frame, `samples` is the
+ * glass's refraction samples per pixel. The captures are only seen through rough
+ * glass and the clean-up filter, so more of either costs time without showing.
+ */
 export const QUALITY = {
-  live: { dpr: [1, 1.5], fboScale: 0.6, samples: 2, maxPixels: 1.7e6 },
-  export: { dpr: 1, fboScale: 1, samples: 6, maxPixels: Infinity }
+  live: { dpr: [1, 1.5], fboScale: 0.6, samples: 4, msaa: 4, maxPixels: 1.7e6, bokehTaps: 110, autoResolution: true },
+  export: { dpr: 1, fboScale: 0.75, samples: 6, msaa: 4, maxPixels: Infinity, bokehTaps: 240 }
 }

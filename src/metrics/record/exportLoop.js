@@ -88,8 +88,8 @@ export function canExportVideo() {
 
 /**
  * Frame-stepped, deterministic export of one full loop (same idea as the lab's
- * captureWebM): every frame the timeline is frozen at i / fps, the R3F scene is
- * advanced once, then WebGL canvas + 2D overlay are composited and encoded with
+ * captureWebM): for every frame the timeline is frozen, the R3F scene is advanced
+ * once, then WebGL canvas + 2D overlay are composited and encoded with
  * an exact timestamp — so a slow machine still produces a perfect loop.
  *
  * @param {object} opts
@@ -108,6 +108,7 @@ export async function exportLoop({
   fps = 30,
   format = 'mp4',
   maxFrames = 0,
+  startAt = 0,
   onProgress,
   shouldCancel
 }) {
@@ -151,31 +152,35 @@ export async function exportLoop({
     output.addVideoTrack(source, { frameRate: fps })
     await output.start()
 
-    // Warm-up frames: compile shaders, settle refraction buffers at the new size
-    controller.freezeAt(0)
-    for (let i = 0; i < 3; i++) {
+    // Spread the frames evenly over the loop, so the step from the last frame back
+    // to the first is as long as every other one
+    const loopFrames = Math.round(LOOP_DURATION * fps)
+    const total = maxFrames > 0 ? Math.min(maxFrames, loopFrames) : loopFrames
+    const firstFrame = Math.round(startAt * fps)
+    const showFrame = (i) => controller.freezeAt(timelineAtReal(((firstFrame + i) / loopFrames) * LOOP_DURATION))
+
+    // Warm-up frames: compile shaders and let the refraction captures settle (petals
+    // see each other through last frame's capture), so the loop's first frame
+    // matches its last
+    showFrame(0)
+    for (let i = 0; i < 12; i++) {
       three.advance(performance.now())
       await nextFrame()
     }
 
-    const loopFrames = Math.round(LOOP_DURATION * fps)
-    const total = maxFrames > 0 ? Math.min(maxFrames, loopFrames) : loopFrames
     for (let i = 0; i < total; i++) {
       if (shouldCancel?.()) {
         cancelled = true
         break
       }
-      const t = i / fps
-      controller.freezeAt(timelineAtReal(t)) // video time → Figma timeline time
-      // Two passes so per-mesh refraction captures see this frame's siblings
-      three.advance(performance.now())
+      showFrame(i)
       three.advance(performance.now())
 
       ctx.clearRect(0, 0, width, height)
       ctx.drawImage(gl.domElement, 0, 0, width, height)
       drawOverlay(ctx, controller.state, layout)
 
-      await source.add(t, 1 / fps)
+      await source.add(i / fps, 1 / fps)
       onProgress?.((i + 1) / total)
       if (i % 4 === 0) await nextFrame() // keep the progress UI alive
     }

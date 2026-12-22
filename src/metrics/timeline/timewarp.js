@@ -4,15 +4,26 @@ import { LOOP_SECONDS, PLAYBACK_RATE } from './tracks.js'
  * Real time ↔ Figma timeline time.
  *
  * The Figma keyframes stay untouched; playback just runs slower, overall
- * (PLAYBACK_RATE) and much slower still through the bloom, so the flower
- * unfolds gently. Each warp eases in and out over `soft` percent so the
- * speed change itself is never visible.
+ * (PLAYBACK_RATE), slower again while the camera travels between close-ups or
+ * the focus racks, and much slower through the bloom, so the flower unfolds
+ * gently. Each warp eases in and out over `soft` percent so the speed change
+ * itself is never visible.
  */
 export const TIME_WARPS = [
+  // Camera glides into the focus close-up
+  { from: 7, to: 15, rate: 0.72, soft: 2 },
+  // Focus racks from the nearest petal to the far leaves
+  { from: 20.5, to: 30, rate: 0.62, soft: 1.5 },
   // Bloom ring opens and the flower folds back into a bud
   { from: 38, to: 46.5, rate: 0.5, soft: 1.5 },
   // Bloom slider opens the flower
-  { from: 49, to: 58, rate: 0.22, soft: 1.5 }
+  { from: 49, to: 58, rate: 0.22, soft: 1.5 },
+  // Camera glides from the open flower into the petals
+  { from: 61, to: 72, rate: 0.66, soft: 2 },
+  // Light turns to dark
+  { from: 79.5, to: 86.5, rate: 0.72, soft: 1.5 },
+  // Camera pulls back out to the whole flower
+  { from: 89, to: 99, rate: 0.7, soft: 2 }
 ]
 
 const smoothstep = (a, b, x) => {
@@ -42,6 +53,13 @@ for (let i = 1; i <= STEPS; i++) {
 
 /** Real-time length of one loop in seconds. */
 export const LOOP_DURATION = REAL[STEPS]
+
+/** Timeline seconds → real seconds into the loop (the inverse of timelineAtReal). */
+export function realAtTimeline(t) {
+  const x = (((((t % LOOP_SECONDS) + LOOP_SECONDS) % LOOP_SECONDS) / LOOP_SECONDS) * STEPS)
+  const i = Math.min(STEPS - 1, Math.floor(x))
+  return REAL[i] + (REAL[i + 1] - REAL[i]) * (x - i)
+}
 
 /** Real seconds into the loop → timeline seconds (deterministic; used by export). */
 export function timelineAtReal(seconds) {

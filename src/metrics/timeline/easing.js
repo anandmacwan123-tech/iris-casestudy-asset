@@ -55,6 +55,12 @@ export const EASE_IN_OUT = cubicBezier(0.42, 0, 0.58, 1)
 
 export const easeInOutCubic = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2)
 
+/** Clamped, with zero velocity and acceleration at both ends — for camera moves. */
+export const smootherstep = (x) => {
+  const t = clamp01(x)
+  return t * t * t * (t * (t * 6 - 15) + 10)
+}
+
 export function clamp01(v) {
   return v < 0 ? 0 : v > 1 ? 1 : v
 }

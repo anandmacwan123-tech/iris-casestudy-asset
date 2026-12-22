@@ -2,14 +2,14 @@ import { useLayoutEffect, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { Environment } from '@react-three/drei'
 import * as THREE from 'three'
-import { LOOP_SECONDS } from '../timeline/tracks.js'
+import { LOOP_DURATION } from '../timeline/timewarp.js'
 import { AMBIENT } from './config.js'
 import { LOOKS } from './looks.js'
 
 /**
  * Lab's RotatingSunsetEnvironment: HDR sky for IBL + backdrop, lifted by a
- * coloured wash sphere. Rotation swings on a loop-periodic sine so a recorded
- * 19.15s loop has no seam.
+ * colored wash sphere. The light circles the flower a whole number of times per
+ * loop: always moving, never turning back, and a recorded loop has no seam.
  */
 export function SceneEnvironment({ registry, controller }) {
   const scene = useThree((s) => s.scene)
@@ -24,7 +24,7 @@ export function SceneEnvironment({ registry, controller }) {
   }, [registry])
 
   useFrame(() => {
-    const angle = AMBIENT.envSwing * Math.sin((2 * Math.PI * controller.ambient) / LOOP_SECONDS)
+    const angle = (2 * Math.PI * AMBIENT.lightTurns * controller.ambient) / LOOP_DURATION
     scene.backgroundRotation.y = angle
     scene.environmentRotation.y = angle
     if (wash.current) wash.current.rotation.y = angle

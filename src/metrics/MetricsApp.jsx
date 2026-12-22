@@ -4,7 +4,8 @@ import { FRAME, SEGMENTS, SLIDER } from './timeline/tracks.js'
 import { layoutFor, toComposition } from './layout.js'
 import { drawOverlay, measureCapRatio, OVERLAY_FONT_FAMILY } from './overlay/drawOverlay.js'
 import { IrisCanvas } from './scene/IrisCanvas.jsx'
-import { CAMERA, QUALITY } from './scene/config.js'
+import { QUALITY } from './scene/config.js'
+import { SHOTS } from './scene/shots.js'
 
 // The encoder (mediabunny) only ships to /record
 const RecordPanel = lazy(() => import('./record/RecordPanel.jsx').then((m) => ({ default: m.RecordPanel })))
@@ -19,17 +20,19 @@ function parseAspect(value) {
   return w > 0 && h > 0 ? w / h : null
 }
 
+/** `?pose=focus:azimuth,elevation,distance,x,y,z,fov` tries out a framing for one shot. */
+function applyPose(value) {
+  const [id, numbers] = (value ?? '').split(':')
+  const v = numbers?.split(',').map(Number)
+  if (!SHOTS[id] || v?.length !== 7 || !v.every(Number.isFinite)) return
+  const pose = { azimuth: v[0], elevation: v[1], distance: v[2], target: v.slice(3, 6), fov: v[6] }
+  Object.assign(SHOTS[id], { from: pose, to: pose })
+}
+
 function readParams() {
   const p = new URLSearchParams(window.location.search)
   const t = p.get('t')
-  const cam = p.get('cam')?.split(',').map(Number)
-  if (cam?.length === 7 && cam.every(Number.isFinite)) {
-    CAMERA.rest = { position: cam.slice(0, 3), target: cam.slice(3, 6), fov: cam[6] }
-  }
-  const bcam = p.get('bcam')?.split(',').map(Number)
-  if (bcam?.length === 7 && bcam.every(Number.isFinite)) {
-    CAMERA.bloom = { position: bcam.slice(0, 3), target: bcam.slice(3, 6), fov: bcam[6] }
-  }
+  applyPose(p.get('pose'))
   return {
     freezeAt: t != null && Number.isFinite(Number(t)) ? Number(t) : null,
     debug: p.has('debug'),
@@ -46,6 +49,13 @@ function fitStage(padding, reserved, aspect) {
   const w = Math.max(120, Math.min(vw, vh * aspect))
   return { width: Math.round(w), height: Math.round(w / aspect) }
 }
+
+/**
+ * Blurred-away words come back while the pointer is on their row. Touch has no
+ * hover, so there the first tap brings them back for a few seconds.
+ */
+const PEEK_TAP_MS = 3500
+const PEEK_EASE_S = 0.28
 
 const panelSpace = (recordMode) => (recordMode && window.innerWidth > 720 ? RECORD_PANEL_SPACE : 0)
 
@@ -68,6 +78,7 @@ export function MetricsApp({ recordMode = false }) {
   const hitsRef = useRef(null)
   const threeRef = useRef(null)
   const dragRef = useRef(false)
+  const peekRef = useRef({ hover: false, until: 0, value: 0, last: 0 })
   const qualityAppliedRef = useRef(null)
 
   useLayoutEffect(() => {
@@ -85,10 +96,8 @@ export function MetricsApp({ recordMode = false }) {
   // Overlay text is drawn on canvas — wait for the web font before measuring
   useEffect(() => {
     let alive = true
-    Promise.all([
-      document.fonts.load(`300 17px ${OVERLAY_FONT_FAMILY}`),
-      document.fonts.load(`300 34px ${OVERLAY_FONT_FAMILY}`)
-    ])
+    document.fonts
+      .load(`300 17px ${OVERLAY_FONT_FAMILY}`)
       .catch(() => {})
       .finally(() => {
         if (!alive) return
@@ -116,7 +125,13 @@ export function MetricsApp({ recordMode = false }) {
     const ctx = c.getContext('2d')
     ctx.clearRect(0, 0, c.width, c.height)
     if (!fontReady) return
-    hitsRef.current = drawOverlay(ctx, controller.state, layoutFor(c.width, c.height))
+    const now = performance.now()
+    const peek = peekRef.current
+    const dt = Math.min(0.1, (now - peek.last) / 1000)
+    peek.last = now
+    peek.value += ((peek.hover || now < peek.until ? 1 : 0) - peek.value) * (1 - Math.exp(-dt / PEEK_EASE_S))
+    if (peek.value < 0.002) peek.value = 0
+    hitsRef.current = drawOverlay(ctx, controller.state, layoutFor(c.width, c.height), peek.value)
   }, [controller, fontReady])
 
   useEffect(() => {
@@ -152,11 +167,12 @@ export function MetricsApp({ recordMode = false }) {
       return
     }
     if (hits.toggle && hits.toggle.visible > 0.35 && inside(hits.toggle, x, y)) {
-      controller.toggleColour()
+      controller.toggleColor()
       return
     }
     const label = hits.labels.find((l) => inside(l, x, y))
     if (label) controller.selectSegment(label.id)
+    else if (inside(hits.row, x, y)) peekRef.current.until = performance.now() + PEEK_TAP_MS
   }
 
   const onPointerMove = (e) => {
@@ -170,12 +186,17 @@ export function MetricsApp({ recordMode = false }) {
     const overSlider = hits.slider && hits.slider.visible > 0.35 && inside(hits.slider, x, y)
     const overToggle = hits.toggle && hits.toggle.visible > 0.35 && inside(hits.toggle, x, y)
     const overLabel = hits.labels.some((l) => inside(l, x, y))
+    peekRef.current.hover = e.pointerType !== 'touch' && inside(hits.row, x, y)
     if ((overSlider || overToggle) && controller.mode === 'hold') controller.touch()
     e.currentTarget.style.cursor = overSlider ? 'ew-resize' : overToggle || overLabel ? 'pointer' : 'default'
   }
 
   const endDrag = () => {
     dragRef.current = false
+  }
+
+  const onPointerLeave = () => {
+    peekRef.current.hover = false
   }
 
   return (
@@ -202,6 +223,7 @@ export function MetricsApp({ recordMode = false }) {
           onPointerMove={onPointerMove}
           onPointerUp={endDrag}
           onPointerCancel={endDrag}
+          onPointerLeave={onPointerLeave}
           aria-hidden="true"
         />
         <A11yControls controller={controller} />
@@ -228,7 +250,7 @@ export function MetricsApp({ recordMode = false }) {
 function A11yControls({ controller }) {
   return (
     <div className="sr-only">
-      <p>Iris flower metrics: focus, bloom and colour.</p>
+      <p>Iris flower metrics: focus, bloom and color.</p>
       {SEGMENTS.map((seg) => (
         <button key={seg.id} type="button" onClick={() => controller.selectSegment(seg.id)}>
           Show {seg.label.toLowerCase()}
@@ -247,7 +269,7 @@ function A11yControls({ controller }) {
           }}
         />
       </label>
-      <button type="button" onClick={() => controller.toggleColour()}>
+      <button type="button" onClick={() => controller.toggleColor()}>
         Toggle light / dark
       </button>
     </div>
@@ -262,8 +284,8 @@ function DebugHud({ controller }) {
       const s = controller.state
       setText(
         `${controller.mode}  t=${controller.playhead.toFixed(2)}s  ${s.pct.toFixed(1)}%  ` +
-          `win=${s.windowAlpha.toFixed(2)}/${s.windowOpen.toFixed(2)} f=${s.focusWeight.toFixed(2)}/${s.focusFrac.toFixed(2)} ` +
-          `b=${s.bloomWeight.toFixed(2)}/${s.bloomFrac.toFixed(2)} light=${s.lightMix.toFixed(2)}`
+          `lens=${s.windowOpen.toFixed(2)} focus=${s.focusShot.toFixed(2)}/${s.focusFrac.toFixed(2)} ` +
+          `bloom=${s.bloomShot.toFixed(2)}/${s.openness.toFixed(2)} color=${s.colorShot.toFixed(2)} light=${s.lightMix.toFixed(2)}`
       )
       raf = requestAnimationFrame(tick)
     }

@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 
 /**
- * The two colour modes, lifted from the lab's SCENE_PRESETS (src/lab/App.jsx).
+ * The two color modes, lifted from the lab's SCENE_PRESETS (src/lab/App.jsx).
  * Dark = the base flower (Figma frame bg #281a25), Light = what the window reveals.
  */
 export const LOOKS = {
@@ -29,7 +29,7 @@ export const LOOKS = {
   }
 }
 
-/** Pre-parse colours once so applying a look per frame allocates nothing. */
+/** Pre-parse colors once so applying a look per frame allocates nothing. */
 function compile(look) {
   return {
     ...look,
@@ -56,7 +56,7 @@ export function applyLook(look, registry, scene) {
       m.thickness = look.glass.thickness
       m.roughness = look.glass.roughness
       m.reflectivity = look.glass.reflectivity
-      m.chromaticAberration = look.glass.chromaticAberration
+      m.chromaticAberration = look.glass.chromaticAberration + registry.spectrum
     }
     const u = entry.rim?.material?.uniforms
     if (u) {

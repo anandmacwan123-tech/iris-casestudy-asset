@@ -1,8 +1,8 @@
-import { clamp01, easeInOutCubic, linear } from './easing.js'
-import { LOOP_SECONDS, RING, SEGMENTS, SLIDER, TRACKS, WINDOW } from './tracks.js'
+import { clamp01, easeInOutCubic, linear, smootherstep } from './easing.js'
+import { LOOP_SECONDS, RING, SEGMENTS, SHOT_TIMING, SLIDER, TOGGLE, TRACKS, WINDOW } from './tracks.js'
 
 /** Value of one keyframe track at `pct` (0–100). */
-export function sampleTrack(keys, pct) {
+function sampleTrack(keys, pct) {
   if (pct <= keys[0][0]) return keys[0][1]
   for (let i = 0; i < keys.length - 1; i++) {
     const [p0, v0, ease] = keys[i]
@@ -15,10 +15,25 @@ export function sampleTrack(keys, pct) {
   return keys[keys.length - 1][1]
 }
 
+/** How far the camera is into a shot (0–1), and how far through it (0–1, for the drift). */
+function shotAt({ in: [a, b], out: [c, d] }, pct) {
+  // Before the shot starts, look one loop ahead: Color ends just past the seam
+  const p = pct < a ? pct + 100 : pct
+  if (p >= d) return { weight: 0, through: pct < a ? 0 : 1 }
+  return {
+    weight: smootherstep((p - a) / (b - a)) * (1 - smootherstep((p - c) / (d - c))),
+    through: (p - a) / (d - a)
+  }
+}
+
 /** The slider's progress keys hold Focus first, then Bloom (they share one control). */
 const SLIDER_HANDOFF_PCT = 33.634
 const FOCUS_SETTLED = 352 / SLIDER.width
-const BLOOM_START = 112 / SLIDER.width
+const SLIDER_START = 112 / SLIDER.width
+const SLIDER_FURTHEST = 465 / SLIDER.width
+
+/** Slider position → 0 at the start of its travel, 1 at its furthest point. */
+export const sliderTravel = (frac) => (frac - SLIDER_START) / (SLIDER_FURTHEST - SLIDER_START)
 
 /**
  * Every animated value at timeline second `t`, as a flat object of numbers
@@ -31,9 +46,14 @@ export function evaluateTimeline(t) {
 
   const sliderFrac = s.sliderProgress / SLIDER.width
   s.focusFrac = pct < SLIDER_HANDOFF_PCT ? sliderFrac : FOCUS_SETTLED
-  s.bloomFrac = pct < SLIDER_HANDOFF_PCT ? BLOOM_START : sliderFrac
+  s.bloomFrac = pct < SLIDER_HANDOFF_PCT ? SLIDER_START : sliderFrac
   s.sliderIsFocus = pct < SLIDER_HANDOFF_PCT ? 1 : 0
-  s.toggleFrac = s.toggleThumb / 50
+  s.toggleFrac = s.toggleThumb / TOGGLE.width
+  for (const [id, timing] of Object.entries(SHOT_TIMING)) {
+    const shot = shotAt(timing, pct)
+    s[`${id}Shot`] = shot.weight
+    s[`${id}Through`] = shot.through
+  }
   return deriveSceneParams(s)
 }
 
@@ -42,19 +62,18 @@ export function evaluateTimeline(t) {
  * Called again after interaction overrides so the flower follows the sliders.
  */
 export function deriveSceneParams(s) {
-  // How "engaged" each metric is — its ring growing from 20px to the 766px window.
-  s.focusWeight = clamp01((s.focusRingSize - 20) / 746)
-  s.bloomWeight = clamp01((s.bloomRingSize - 20) / 746)
-  s.colourWeight = clamp01((s.colourRingSize - 20) / 746)
   s.sliderFrac = s.sliderIsFocus >= 0.5 ? s.focusFrac : s.bloomFrac
   // What the flower / lens actually show (the controller eases these behind a dragged thumb)
-  s.bloomAnimFrac = s.bloomFrac
-  s.focusLensFrac = s.focusFrac
+  s.bloomAnimFrac ??= s.bloomFrac
+  s.focusLensFrac ??= s.focusFrac
+  // How open the flower is, 0 (bud) – 1 (at rest). It folds into a bud while the
+  // camera travels to the Bloom shot, then the slider opens it.
+  s.openness = 1 - s.bloomShot * (1 - clamp01(sliderTravel(s.bloomAnimFrac)))
   // Inside the window: Light look until the toggle moves to DARK.
   s.lightMix = 1 - clamp01(s.toggleFrac)
-  // LIGHT / DARK labels crossfade with the knob instead of stepping
-  s.toggleLightOpacity = 1 - 0.5 * clamp01(s.toggleFrac)
-  s.toggleDarkOpacity = 0.5 + 0.5 * clamp01(s.toggleFrac)
+  // LIGHT / DARK crossfade through opacity with the knob instead of stepping
+  s.toggleLightOpacity = 1 - (1 - TOGGLE.dim) * clamp01(s.toggleFrac)
+  s.toggleDarkOpacity = TOGGLE.dim + (1 - TOGGLE.dim) * clamp01(s.toggleFrac)
 
   // The window IS the active ring: same centre, same radius (under its stroke),
   // so it grows and shrinks with the ring instead of fading in afterwards.
@@ -74,14 +93,4 @@ export function deriveSceneParams(s) {
   // Blur outside the circle fades in gently as it opens
   s.outsideBlurMix = easeInOutCubic(open)
   return s
-}
-
-/** Blend two flat states (`a` → `b` by `k`). */
-export function blendStates(a, b, k, out = {}) {
-  for (const key in b) {
-    const va = a[key]
-    const vb = b[key]
-    out[key] = typeof va === 'number' && typeof vb === 'number' ? va + (vb - va) * k : vb
-  }
-  return out
 }
