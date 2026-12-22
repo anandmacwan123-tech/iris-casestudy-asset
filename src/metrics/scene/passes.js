@@ -15,12 +15,15 @@ const VERTEX = /* glsl */ `
   }
 `
 
-function pass(uniforms, fragment) {
+/** A full-screen shader. `outputs` names its render targets, in order. */
+export function pass(uniforms, fragment, outputs = ['outColor']) {
   return new THREE.RawShaderMaterial({
     glslVersion: THREE.GLSL3,
     uniforms: Object.fromEntries(Object.entries(uniforms).map(([k, value]) => [k, { value }])),
     vertexShader: VERTEX,
-    fragmentShader: `precision highp float;\nprecision highp int;\nprecision highp sampler3D;\nin vec2 vUv;\nout vec4 outColor;\n${fragment}`,
+    fragmentShader: `precision highp float;\nprecision highp int;\nprecision highp sampler3D;\nin vec2 vUv;\n${outputs
+      .map((name, i) => `layout(location = ${i}) out highp vec4 ${name};`)
+      .join('\n')}\n${fragment}`,
     depthTest: false,
     depthWrite: false
   })
@@ -46,201 +49,25 @@ export function createFullscreen() {
   }
 }
 
-export function makeLinearTarget({ depth = false, depthTexture = false } = {}) {
-  const rt = new THREE.WebGLRenderTarget(2, 2, {
+/** `count` textures written at once; `depth` for passes that draw the flower itself. */
+export function makeLinearTarget({ count = 1, depth = false, mipmaps = false } = {}) {
+  return new THREE.WebGLRenderTarget(2, 2, {
+    count,
     samples: 0,
-    depthBuffer: depth || depthTexture,
+    depthBuffer: depth,
     stencilBuffer: false,
     type: THREE.HalfFloatType,
     format: THREE.RGBAFormat,
-    minFilter: THREE.LinearFilter,
+    minFilter: mipmaps ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
-    generateMipmaps: false,
+    generateMipmaps: mipmaps,
     colorSpace: THREE.LinearSRGBColorSpace
   })
-  if (depthTexture) {
-    rt.depthTexture = new THREE.DepthTexture(2, 2)
-    rt.depthTexture.type = THREE.UnsignedIntType
-  }
-  return rt
 }
 
-/**
- * Clean-up for the glass: its few refraction samples are spread over neighbouring
- * pixels, so a 3 × 3 average resolves them. Stays on one surface (by depth) and
- * leaves anti-aliased outlines alone.
- */
-export const createDenoise = () =>
-  pass(
-    { tMap: null, tDepth: null, uTexel: new THREE.Vector2(), uNear: 0.1, uFar: 200 },
-    /* glsl */ `
-    uniform sampler2D tMap;
-    uniform sampler2D tDepth;
-    uniform vec2 uTexel;
-    uniform float uNear;
-    uniform float uFar;
-    float dioptre(vec2 uv) {
-      float z = texture(tDepth, uv).r * 2.0 - 1.0;
-      return (uFar + uNear - z * (uFar - uNear)) / (2.0 * uNear * uFar);
-    }
-    void main() {
-      vec3 own = texture(tMap, vUv).rgb;
-      float d = dioptre(vUv);
-      vec3 sum = own;
-      float total = 1.0;
-      for (int y = -1; y <= 1; y++) {
-        for (int x = -1; x <= 1; x++) {
-          if (x == 0 && y == 0) continue;
-          vec2 uv = vUv + vec2(x, y) * uTexel;
-          float w = 1.0 - smoothstep(0.015, 0.05, abs(dioptre(uv) - d) / d);
-          sum += texture(tMap, uv).rgb * w;
-          total += w;
-        }
-      }
-      outColor = vec4(mix(own, sum / total, smoothstep(6.0, 9.0, total)), 1.0);
-    }
-  `
-  )
-
-// ——— Depth of field ———
-
-/**
- * Thin lens: signed blur radius in plate pixels. Negative = in front of the focal
- * plane, positive = behind it. As in a real camera it follows the difference in
- * dioptres, 1 / focus − 1 / distance, so depth of field gets shallower up close.
- */
-const COC = /* glsl */ `
-  uniform sampler2D tDepth;
-  uniform float uNear;
-  uniform float uFar;
-  uniform float uFocusDist;
-  uniform float uAperture;
-  uniform float uMaxCoc;
-  float signedCoc(vec2 uv) {
-    float z = texture(tDepth, uv).r * 2.0 - 1.0;
-    float d = 2.0 * uNear * uFar / (uFar + uNear - z * (uFar - uNear));
-    return clamp(uAperture * (1.0 / uFocusDist - 1.0 / d), -uMaxCoc, uMaxCoc);
-  }
-`
-const COC_UNIFORMS = { tDepth: null, uNear: 0.1, uFar: 200, uFocusDist: 3, uAperture: 0, uMaxCoc: 40 }
-
-/** Downsample color + CoC. Averages only samples at the front-most depth, so edges stay clean. */
-export const createDofPrefilter = () =>
-  pass(
-    { tMap: null, uTexel: new THREE.Vector2(), ...COC_UNIFORMS },
-    /* glsl */ `
-    uniform sampler2D tMap;
-    uniform vec2 uTexel;
-    ${COC}
-    void main() {
-      vec2 offsets[4] = vec2[4](vec2(-0.5), vec2(0.5, -0.5), vec2(-0.5, 0.5), vec2(0.5));
-      float coc[4];
-      float front = 1e9;
-      for (int i = 0; i < 4; i++) {
-        coc[i] = signedCoc(vUv + offsets[i] * uTexel);
-        front = min(front, coc[i]);
-      }
-      vec3 sum = vec3(0.0);
-      float total = 0.0;
-      for (int i = 0; i < 4; i++) {
-        float w = 1.0 - smoothstep(1.0, 4.0, coc[i] - front) + 1e-4;
-        sum += texture(tMap, vUv + offsets[i] * uTexel).rgb * w;
-        total += w;
-      }
-      outColor = vec4(sum / total, front);
-    }
-  `
-  )
-
-/**
- * Bokeh gather on a golden-angle spiral. A sample only counts where its own blur
- * disc reaches this pixel, and something behind can't spill over what is in
- * front. So sharp petals keep clean edges against a soft background, and a
- * blurred petal in front melts over what's behind it, as it does in a real lens.
- * Alpha = how much blurred foreground covers this pixel.
- */
-export const createDofBokeh = () =>
-  pass(
-    { tMap: null, uTexel: new THREE.Vector2(), uMaxRadius: 10, uStep: 1, uCocScale: 0.5 },
-    /* glsl */ `
-    uniform sampler2D tMap;
-    uniform vec2 uTexel;
-    uniform float uMaxRadius;
-    uniform float uStep;
-    uniform float uCocScale; // plate px → texels of this buffer
-    void main() {
-      const mat2 GOLDEN = mat2(-0.73736887, 0.67549029, -0.67549029, -0.73736887);
-      vec4 c = texture(tMap, vUv);
-      float own = abs(c.a) * uCocScale;
-      vec3 color = c.rgb;
-      float total = 1.0;
-      float cover = 0.0;
-      vec2 dir = vec2(1.0, 0.0);
-      for (float radius = uStep; radius < uMaxRadius; radius += uStep / radius) {
-        vec4 s = texture(tMap, vUv + dir * radius * uTexel);
-        float size = abs(s.a) * uCocScale;
-        if (s.a > c.a) size = min(size, own * 2.0);
-        float m = smoothstep(radius - 0.5, radius + 0.5, size);
-        color += mix(color / total, s.rgb, m);
-        cover += m * smoothstep(0.5, 3.0, c.a - s.a);
-        total += 1.0;
-        dir = GOLDEN * dir;
-      }
-      outColor = vec4(color / total, cover / total);
-    }
-  `
-  )
-
-/** Back to plate resolution: keep the sharp plate in focus, bokeh elsewhere (edge-aware upsample). */
-export const createDofResolve = () =>
-  pass(
-    {
-      tMap: null,
-      tHalf: null,
-      tBokeh: null,
-      uTexel: new THREE.Vector2(),
-      uHalfSize: new THREE.Vector2(),
-      uSharpPx: 0.6,
-      ...COC_UNIFORMS
-    },
-    /* glsl */ `
-    uniform sampler2D tMap;
-    uniform sampler2D tHalf;
-    uniform sampler2D tBokeh;
-    uniform vec2 uTexel;
-    uniform vec2 uHalfSize;
-    uniform float uSharpPx;
-    ${COC}
-    void main() {
-      float coc = signedCoc(vUv);
-      vec2 p = vUv * uHalfSize - 0.5;
-      vec2 base = floor(p);
-      vec2 f = p - base;
-      vec4 soft = vec4(0.0);
-      float total = 0.0;
-      for (int j = 0; j < 2; j++) {
-        for (int i = 0; i < 2; i++) {
-          vec2 uv = (base + vec2(i, j) + 0.5) / uHalfSize;
-          float bilinear = (i == 0 ? 1.0 - f.x : f.x) * (j == 0 ? 1.0 - f.y : f.y);
-          float w = bilinear / (0.75 + abs(texture(tHalf, uv).a - coc)) + 1e-5;
-          soft += texture(tBokeh, uv) * w;
-          total += w;
-        }
-      }
-      soft /= total;
-      // The anti-aliased rim of a sharp petal is half background: when a nearer
-      // neighbour is in focus it owns this pixel, or the outline would turn jagged.
-      float own = abs(coc);
-      vec2 offsets[4] = vec2[4](vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0));
-      for (int i = 0; i < 4; i++) {
-        float c = signedCoc(vUv + offsets[i] * uTexel);
-        if (c < coc) own = min(own, abs(c));
-      }
-      float blur = max(smoothstep(uSharpPx, uSharpPx + 2.4, own), smoothstep(0.02, 0.4, soft.a));
-      outColor = vec4(mix(texture(tMap, vUv).rgb, soft.rgb, blur), 1.0);
-    }
-  `
-  )
+export function resize(target, w, h) {
+  if (target.width !== w || target.height !== h) target.setSize(w, h)
+}
 
 // ——— Dual-Kawase blur pyramid ———
 
@@ -285,7 +112,7 @@ export const createKawaseUp = () =>
   `
   )
 
-// ——— Composite: blurred flower outside, glass lens + glass toggle inside ———
+// ——— Composite: blurred flower outside, lens + frosted toggle inside ———
 
 /**
  * Works in Figma px (origin top-left of the 768 × 1024 composition), so every
@@ -378,17 +205,22 @@ export const createComposite = () =>
       return mix(darkAt(uv, level), lightAt(uv, level), uLightMix);
     }
 
-    // The image pulled inwards by bend px, split into a spectrum: red travels
-    // further than blue, so edges near the rim fan out into color.
+    float grain(vec2 p) {
+      return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+    }
+
+    // Looks bend px further inwards, so the image is stretched towards the rim. Red
+    // reaches further than blue: edges near the rim fan out into color.
     vec3 refracted(vec2 q, vec2 outward, float bend, float level) {
       if (bend < 0.3) return insideAt(q, level);
-      const int TAPS = 10;
+      const int TAPS = 14;
       vec3 sum = vec3(0.0);
       vec3 total = vec3(0.0);
       float reach = (uDispersion.x - uDispersion.y) * 0.75;
       float middle = (uDispersion.x + uDispersion.y) * 0.5;
+      float start = grain(gl_FragCoord.xy); // a fine grain instead of steps, at any size
       for (int i = 0; i < TAPS; i++) {
-        float t = (float(i) + 0.5) / float(TAPS); // 0 = red … 1 = blue
+        float t = (float(i) + start) / float(TAPS); // 0 = red … 1 = blue
         vec3 w = max(vec3(0.0), 1.0 - abs(vec3(t, t - 0.5, t - 1.0)) * vec3(2.0, 2.6, 2.0));
         sum += w * insideAt(q - outward * bend * (middle + reach * (1.0 - 2.0 * t)), level);
         total += w;
@@ -396,9 +228,10 @@ export const createComposite = () =>
       return sum / total;
     }
 
+    // Clear in the middle, bending ever more towards the rim
     float bendAt(float r, float radius, float band) {
       float u = clamp((r - radius + band) / max(band, 1e-3), 0.0, 1.0);
-      return pow(u * u * (3.0 - 2.0 * u), 1.5);
+      return u * u;
     }
 
     vec3 ACESFilmic(vec3 x) {
@@ -423,7 +256,7 @@ export const createComposite = () =>
       if (win > 0.0) {
         vec3 inside = refracted(q, p / max(r, 1e-4), uLensGlass.y * bendAt(r, uLens.z, uLensGlass.x), 0.0);
 
-        // Toggle container: the same glass in a pill, frosted
+        // Toggle container: the same lens as a pill, frosted
         if (uPillOn > 0.0) {
           vec2 c = q - uPill.xy;
           c.x -= clamp(c.x, uPill.w - uPill.z, uPill.z - uPill.w);

@@ -2,21 +2,25 @@ import { Suspense, useMemo } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { containFov } from '../layout.js'
+import { LOOP_DURATION } from '../timeline/timewarp.js'
 import { Compositor } from './Compositor.jsx'
 import { IrisModel } from './IrisModel.jsx'
-import { SceneEnvironment } from './SceneEnvironment.jsx'
-import { VEINS } from './glass.js'
+import { AMBIENT } from './config.js'
+import { LOOKS } from './looks.js'
 import { cameraPose } from './shots.js'
+import { createSilkUniforms } from './silk.js'
 
 /**
  * R3F canvas for the metrics animation. Frame order per tick:
- *   -2 controller.update → -1 camera / model / env → 1 Compositor renders → 2 onAfterRender (overlay)
+ *   -2 controller.update → -1 camera, light, flower → 1 Compositor renders → 2 onAfterRender (overlay)
  */
 export function IrisCanvas({ controller, quality, frameloop = 'always', onCreated, onAfterRender, onReady }) {
-  const registry = useMemo(() => ({ glass: new Map(), wash: null, lens: { aperture: 0, focus: 3 }, spectrum: 0 }), [])
+  // Everything the petals' shader reads, shared by the parts below
+  const silk = useMemo(createSilkUniforms, [])
   const gl = useMemo(
     () => ({
-      antialias: true,
+      // The flower is anti-aliased in its own buffers
+      antialias: false,
       powerPreference: 'high-performance',
       // Needed so the export can read the canvas right after a stepped frame
       preserveDrawingBuffer: true
@@ -33,15 +37,11 @@ export function IrisCanvas({ controller, quality, frameloop = 'always', onCreate
       onCreated={onCreated}
       style={{ width: '100%', height: '100%', display: 'block' }}>
       <ControllerTick controller={controller} />
-      <CameraRig controller={controller} registry={registry} />
-      <ambientLight intensity={0.2} />
-      <directionalLight position={[6, 4, 2]} intensity={1.35} color="#ffb39a" />
-      <directionalLight position={[-4, 2, -3]} intensity={0.55} color="#9aabb8" />
+      <CameraRig controller={controller} silk={silk} />
       <Suspense fallback={null}>
-        <SceneEnvironment registry={registry} controller={controller} />
-        <IrisModel registry={registry} controller={controller} quality={quality} onReady={onReady} />
+        <IrisModel silk={silk} controller={controller} onReady={onReady} />
       </Suspense>
-      <Compositor registry={registry} controller={controller} quality={quality} />
+      <Compositor silk={silk} controller={controller} quality={quality} />
       {onAfterRender && <AfterRender fn={onAfterRender} />}
     </Canvas>
   )
@@ -55,24 +55,38 @@ function ControllerTick({ controller }) {
 }
 
 const tmpBuffer = new THREE.Vector2()
+const tmpAngles = new THREE.Euler()
 
 /**
- * Moves the camera between the shots (scene/shots.js) and hands out the rest of
- * what each shot asks for: focal plane, veins and color. The view is contain-fitted
- * to the drawing buffer, so any aspect ratio (and an export at any size) keeps the
- * 3:4 framing whole.
+ * Moves the camera between the shots (shots.js) and hands out the rest of what each
+ * shot asks for: focus, veins and light. The view is contain-fitted to the drawing
+ * buffer, so any aspect ratio (and an export at any size) keeps the 3:4 framing whole.
  */
-function CameraRig({ controller, registry }) {
+function CameraRig({ controller, silk }) {
   const camera = useThree((s) => s.camera)
   const gl = useThree((s) => s.gl)
   useFrame(() => {
     const pose = cameraPose(controller.state, controller.ambient)
     camera.position.fromArray(pose.position)
     camera.lookAt(...pose.target)
-    registry.lens.aperture = pose.aperture
-    registry.lens.focus = pose.focus
-    registry.spectrum = pose.spectrum
-    VEINS.uVeins.value = pose.veins
+
+    silk.uLens.value.x = pose.aperture
+    silk.uLens.value.y = 1 / pose.focus
+    silk.uNearness.value.y = pose.distance
+    silk.uVeins.value = pose.veins
+    silk.uRelief.value = pose.relief
+
+    // The studio lights sway a little, so the sheen keeps gliding over the petals
+    const phase = (2 * Math.PI * controller.ambient) / LOOP_DURATION
+    const { angle, cycles } = AMBIENT.light
+    tmpAngles.set(angle * 0.6 * Math.sin(phase * (cycles + 1) + 0.8), angle * Math.sin(phase * cycles), 0)
+    for (const [direction, light, { from, color, focus }] of [
+      [silk.uKeyDir, silk.uKey, LOOKS.dark.key],
+      [silk.uFillDir, silk.uFill, LOOKS.dark.fill]
+    ]) {
+      direction.value.fromArray(from).normalize().applyEuler(tmpAngles)
+      light.value.set(...color.map((c) => c * pose.sheen), focus)
+    }
 
     gl.getDrawingBufferSize(tmpBuffer)
     const aspect = tmpBuffer.x / Math.max(1, tmpBuffer.y)

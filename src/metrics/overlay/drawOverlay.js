@@ -1,11 +1,12 @@
 import { LABEL, RING, SEGMENTS, SLIDER, TOGGLE, WINDOW } from '../timeline/tracks.js'
 import { clamp01 } from '../timeline/easing.js'
-import { GLASS, pillGrowth } from '../scene/config.js'
+import { pillGrowth } from '../scene/config.js'
 
 export const OVERLAY_FONT_FAMILY = '"GT Planar", "Inter", ui-sans-serif, system-ui, sans-serif'
 const FONT = `300 ${LABEL.size}px ${OVERLAY_FONT_FAMILY}`
 const PAPER = [252, 252, 242] // #FCFCF2
 const INK = [41, 26, 43] // #291A2B
+const LILAC = [142, 128, 186] // halfway between them: the petals' own color instead of a grey
 
 const smooth = (u) => u * u * (3 - 2 * u)
 
@@ -15,13 +16,13 @@ const smooth = (u) => u * u * (3 - 2 * u)
  */
 const labelBlur = (on) => 7 * (1 - on) ** 1.3
 const labelOpacity = (on) => smooth(clamp01(on * 1.6))
+/** The ring's line is gone once it has grown this much (Figma px). */
+const RING_FADE = 140
 /** A word brought back by the visitor's pointer stays a little quieter than the active one. */
 const PEEK_OPACITY = 0.7
 
-/** Hairline of light around the dark controls, so they stay clear over dark petals. */
-const HALO_OPACITY = 0.3
-
-const mixRgb = (a, b, k) => a.map((v, i) => Math.round(v + (b[i] - v) * k))
+const mix = (a, b, k) => a + (b - a) * k
+const mixRgb = (a, b, k) => a.map((v, i) => Math.round(mix(v, b[i], k)))
 const rgba = (c, a = 1) => `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${a})`
 
 let capRatio = 0.7
@@ -39,8 +40,9 @@ export function measureCapRatio(ctx) {
  * Draw the Figma UI layer (rings, labels, slider, toggle) for one state into a
  * frame of any aspect ratio. `layout` comes from layoutFor(canvasW, canvasH):
  * the 768 × 1024 composition is contain-fitted and centred, the rings and
- * labels stay on the bottom edge. The glass itself is drawn by the Compositor;
- * this adds the light on its rims.
+ * labels stay on the bottom edge. The lens and the toggle's frosted glass are
+ * drawn by the Compositor, without outlines: what they do to the flower is
+ * enough to see them by.
  *
  * `peek` (0–1, live page only) brings blurred-away words back while the visitor
  * points at the row, so every step stays reachable.
@@ -56,9 +58,10 @@ export function drawOverlay(ctx, s, layout, peek = 0) {
   ctx.textBaseline = 'alphabetic'
   ctx.font = FONT
 
-  // Controls stay dark on the Light flower; they only turn pale — smoothly, with
-  // the toggle's own easing — while the lens crossfades to the Dark look.
-  const ink = mixRgb(PAPER, INK, s.lightMix)
+  // Controls stay dark on the Light flower; they only turn pale while the lens crossfades to
+  // the Dark look: smoothly, but quickly past the point where they'd match the petals.
+  const k = smooth(clamp01((s.lightMix - 0.2) / 0.6))
+  const ink = k < 0.5 ? mixRgb(PAPER, LILAC, k * 2) : mixRgb(LILAC, INK, k * 2 - 1)
 
   // ——— Rings + labels (carousel) ———
   const rowTop = RING.top + bottom
@@ -83,20 +86,16 @@ export function drawOverlay(ctx, s, layout, peek = 0) {
     const travel = clamp01(ty / RING.travelY)
     const x = cx - RING.size / 2 + s[`${p}RingTx`] + size / 2
     const y = RING.top + ty + bottom * (1 - travel) + size / 2
-    // The thin white ring turns into the lit rim of the lens as it grows
-    const glass = smooth(clamp01((size - RING.size) / 260))
-    if (glass < 1) {
-      ctx.globalAlpha = opacity * (1 - glass)
+    // The thin ring melts away as it opens: from there on the lens has an edge of its own
+    const line = 1 - smooth(clamp01((size - RING.size) / RING_FADE))
+    if (line > 0) {
+      ctx.globalAlpha = opacity * line
       blurred(ctx, layout, blur, '#ffffff', (dx) => {
         ctx.lineWidth = border
         ctx.beginPath()
         ctx.arc(x + dx, y, Math.max(0, size / 2 - border / 2), 0, Math.PI * 2)
         ctx.stroke()
       })
-    }
-    if (glass > 0) {
-      ctx.globalAlpha = opacity * glass
-      litArc(ctx, x, y, size / 2 - 0.5, 0, 360)
     }
 
     // Labels keep one size throughout; only the circle scales
@@ -117,10 +116,7 @@ export function drawOverlay(ctx, s, layout, peek = 0) {
     const trackW = SLIDER.width * s.sliderTrackScale
     const trackX = SLIDER.left + (SLIDER.width - trackW) / 2
     const thumbX = SLIDER.left + s.sliderProgress
-    const halo = rgba(PAPER, HALO_OPACITY * s.lightMix)
-    bar(ctx, trackX - 1, SLIDER.centerY, trackW + 2, halo, 4)
-    knob(ctx, thumbX, SLIDER.centerY, halo, 11)
-    bar(ctx, trackX, SLIDER.centerY, trackW, rgba(ink, 0.36))
+    bar(ctx, trackX, SLIDER.centerY, trackW, rgba(ink, SLIDER.track))
     bar(ctx, SLIDER.left, SLIDER.centerY, s.sliderProgress, rgba(ink))
     knob(ctx, thumbX, SLIDER.centerY, rgba(ink), 10)
     hits.slider = {
@@ -138,8 +134,10 @@ export function drawOverlay(ctx, s, layout, peek = 0) {
     const a = s.toggleOpacity
     const cy = SLIDER.centerY
     ctx.globalAlpha = a
-    glassPill(ctx, TOGGLE.trackLeft + TOGGLE.width / 2, cy, TOGGLE.pill, pillGrowth(s), s.lightMix)
-    bar(ctx, TOGGLE.trackLeft, cy, TOGGLE.width, rgba(ink, TOGGLE.track))
+    const grow = pillGrowth(s)
+    const { width, height } = TOGGLE.pill
+    const veil = rgba(PAPER, mix(TOGGLE.veil.dark, TOGGLE.veil.light, s.lightMix))
+    bar(ctx, TOGGLE.trackLeft + (TOGGLE.width - width * grow) / 2, cy, width * grow, veil, height * grow)
     knob(ctx, TOGGLE.trackLeft + s.toggleThumb, cy, rgba(ink), TOGGLE.knob / 2)
 
     ctx.textAlign = 'left'
@@ -187,71 +185,6 @@ function blurred(ctx, layout, sigma, color, paint) {
   ctx.globalAlpha *= clamp01((sigma - 0.5) / 2.5)
   paint(-away / layout.scale)
   ctx.restore()
-}
-
-/** Rim brightness of the glass by the direction its edge faces (deg, 90 = down). */
-function rimLight(deg) {
-  const { angle, spread, strength } = GLASS.light
-  // Lit from one side, and again where that light leaves on the far side
-  const off = Math.abs((((deg - angle) % 180) + 270) % 180 - 90)
-  return strength * smooth(clamp01((spread - off) / (spread * 0.45)))
-}
-
-const RIM_STOPS = 72
-
-/** Stroke an arc of glass rim, lit by angle. */
-function litArc(ctx, x, y, r, fromDeg, toDeg) {
-  if (r <= 0) return
-  if (ctx.createConicGradient) {
-    const gradient = ctx.createConicGradient(0, x, y)
-    for (let i = 0; i <= RIM_STOPS; i++) {
-      gradient.addColorStop(i / RIM_STOPS, `rgba(255, 255, 255, ${rimLight((i / RIM_STOPS) * 360).toFixed(3)})`)
-    }
-    ctx.strokeStyle = gradient
-  } else {
-    ctx.strokeStyle = `rgba(255, 255, 255, ${GLASS.light.strength * 0.6})`
-  }
-  ctx.lineWidth = 1
-  ctx.beginPath()
-  ctx.arc(x, y, r, (fromDeg * Math.PI) / 180, (toDeg * Math.PI) / 180)
-  ctx.stroke()
-}
-
-/**
- * Light on the toggle's glass container: a faint sheen inside, then its rim. On
- * the Light flower the glass is milkier, so the dark knob reads on any petal.
- */
-function glassPill(ctx, cx, cy, { width, height }, scale, lightMix) {
-  const w = width * scale
-  const h = height * scale
-  const r = h / 2
-  const left = cx - w / 2 + r
-  const right = cx + w / 2 - r
-
-  const sheen = ctx.createLinearGradient(left, cy - r, right, cy + r)
-  sheen.addColorStop(0, 'rgba(255, 255, 255, 0.05)')
-  sheen.addColorStop(0.45, 'rgba(255, 255, 255, 0)')
-  sheen.addColorStop(1, 'rgba(255, 255, 255, 0.06)')
-  ctx.beginPath()
-  ctx.roundRect(cx - w / 2, cy - r, w, h, r)
-  ctx.fillStyle = rgba(PAPER, TOGGLE.milk * lightMix)
-  ctx.fill()
-  ctx.fillStyle = sheen
-  ctx.fill()
-
-  const edge = r - 0.5
-  litArc(ctx, left, cy, edge, 90, 270)
-  litArc(ctx, right, cy, edge, -90, 90)
-  for (const [y, deg] of [
-    [cy - edge, 270],
-    [cy + edge, 90]
-  ]) {
-    ctx.strokeStyle = `rgba(255, 255, 255, ${rimLight(deg).toFixed(3)})`
-    ctx.beginPath()
-    ctx.moveTo(left, y)
-    ctx.lineTo(right, y)
-    ctx.stroke()
-  }
 }
 
 function knob(ctx, x, y, fill, r) {

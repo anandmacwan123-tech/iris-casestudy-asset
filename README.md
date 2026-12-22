@@ -1,22 +1,24 @@
 # Iris · Flower metrics
 
-The **Flower metrics** animation from Figma (`MT WEBSITE MISC – ANAND`, node `70:22623`), rebuilt on the real-time glass iris from the Glass Texture Lab.
+The **Flower metrics** animation from Figma (`MT WEBSITE MISC – ANAND`, node `70:22623`), rebuilt in real-time 3D from the iris of the Glass Texture Lab.
 
 A slow, ~50 s loop that walks through three parameters of the flower. It is the Figma timing at 0.6× speed (`PLAYBACK_RATE` in `timeline/tracks.js`), slowed further while the camera travels and through the bloom (`TIME_WARPS` in `timeline/timewarp.js`).
 
 | Step | What happens |
 | --- | --- |
-| **Focus** | A close-up between the petals, with the stem and leaves still visible far behind. The slider racks focus from the nearest petal to the far leaves, like a real camera: blur follows the difference in dioptres (1 / distance), so control is finest up close. |
-| **Bloom** | Petals center stage. The flower folds into a bud while the camera moves in, then the slider slowly opens it around one upright petal. When you drag the slider, the flower eases after your finger. |
-| **Color** | A macro across the petals: folds, fine veins and a wider spectrum. The toggle, a round knob in a glass container, crossfades the lens from the Light to the Dark look. The controls stay dark throughout, and turn cream only as the lens goes dark. |
+| **Focus** | A close-up with something near, something far and room in between: petals fill the left, one tall leaf stands far behind on the right, and the slider crosses the gap. It racks focus from the upright petal over the heart to the leaf, like a real camera: blur follows the difference in dioptres (1 / distance), so control is finest up close. |
+| **Bloom** | The one moment to see the flower whole: straight on and centered, like a botanical plate. The flower folds into a bud with air around it, then the slider slowly opens it. The camera only moves closer as the petals settle, so they stay inside the lens all the way. When you drag the slider, the flower eases after your finger. |
+| **Color** | A macro of a single petal, sweeping from the heart across the whole lens, close enough for its folds and veins to carry the light and the dark. The toggle, a round knob in a frosted container, crossfades the lens from the Light to the Dark look. The controls stay dark throughout, and turn cream only as the lens goes dark. |
 
-In every step the small ring grows into a **lens of liquid glass**. The image is clear in the middle, folds back on itself near the rim and splits into colors there (modeled on Figma's own Glass effect, with a stronger color split). Outside the lens the flower stays in its Dark look, under a deep blur that fades in as the lens opens.
+In every step the small ring grows into a **lens of liquid glass**. The image is clear in the middle; close to the rim it is stretched outwards and splits into colors, and the ring's own line melts away. Outside the lens the flower stays in its Dark look, under a deep blur that fades in as the lens opens.
+
+The controls have no outlines, shadows or highlights: the slider is a line and a knob, the toggle a soft pill and a knob.
 
 The words keep one size. While a step is open only its own word stays; the other two blur out with their rings and blur back in when it is their turn.
 
 ## Behavior
 
-- **Autoplay.** The Figma timeline loops on its own, and nothing ever stands fully still: petals flutter, the flower leans in a breeze, light circles it once per loop.
+- **Autoplay.** The Figma timeline loops on its own, and nothing ever stands fully still: petals flutter, the flower leans in a breeze, the light glides over it. In a close-up, where every movement is magnified, the flower moves less.
 - **Interactive.** Click **FOCUS / BLOOM / COLOR** to go to a step. While a step is open, point at the bottom row (or tap it) to bring the other words back. Drag the slider, or click the toggle, to take over. After about 8 s idle it blends back into autoplay.
 - **Keyboard and screen readers.** Hidden native controls mirror the canvas UI (Tab to reveal them).
 - **Slower computers.** If frames take too long, the flower is rendered at a lower resolution; words and controls stay sharp. Exports always use full quality.
@@ -37,7 +39,7 @@ URL helpers on `/`:
 | `?t=5.3` | Freeze at a Figma timeline time in seconds (0–19.15) |
 | `?debug` | Timeline HUD |
 | `?aspect=16:9` | Another shape: any `W:H`, or `fill` for the whole window |
-| `?pose=bloom:53,31,3.3,0.42,1.05,1.48,45` | Try a framing for `rest`, `focus`, `bloom` or `color`: azimuth, elevation, distance, target x, y, z, fov |
+| `?pose=bloom:30,9,10.3,0.44,0.94,1.34,30` | Try a framing for `rest`, `focus`, `bloom` or `color`: azimuth, elevation, distance, target x, y, z, fov |
 
 ## Run
 
@@ -87,24 +89,33 @@ src/
       timewarp.js           real time ↔ Figma time (where playback slows down)
       evaluate.js           t → flat state (rings, words, slider, toggle, lens…)
       controller.js         autoplay / seek / hold / frozen, user overrides, blends
-    overlay/drawOverlay.js  rings, words, slider, toggle and the light on the glass rims (2D canvas)
+    overlay/drawOverlay.js  rings, words, slider and toggle (2D canvas)
     scene/
-      shots.js              the camera: a framing, focus and veins for each step
+      shots.js              the camera: a framing, focus and texture for each step, and why
       config.js             lens, blur, ambient motion, quality (tuning lives here)
-      looks.js              Dark + Light looks (glass, rim, wash)
-      IrisModel.jsx         skinned glass iris: bloom, flutter, breeze
+      looks.js              Light + Dark colors (dye, ground, studio lights)
+      silk.js               the petals: thin sheets that add up, veins, depth of field
+      silkRenderer.js       sheets → five focus layers → blur → both looks
+      IrisModel.jsx         the skinned iris: bloom, flutter, breeze
       bloomClip.js          the GLB's bloom, re-timed to open at one calm pace
       smoothGeometry.js     rounds the low-poly petals for the close-ups
-      glass.js              petal veins, cleaner glass sampling, blue rim light
-      SceneEnvironment.jsx  HDR + wash sphere, turning once per loop
-      Compositor.jsx        Dark flower → Light flower (lens only) → depth of field →
-                            blur pyramid → glass lens and toggle → ACES/sRGB → LUT
+      Compositor.jsx        flower → blur pyramid → glass lens and toggle → ACES/sRGB → LUT
       passes.js             the shaders behind those steps
       autoResolution.js     fewer pixels on slow computers, live page only
       IrisCanvas.jsx        R3F canvas, camera rig, frame ordering
     record/                 /record panel + deterministic mediabunny export
   lab/                      The original lab, untouched apart from routes
 ```
+
+### The flower
+
+Every petal and leaf is one thin sheet of translucent silk (`scene/silk.js`). A sheet doesn't draw a color. It adds up two things per pixel: how much light it takes away from what is behind it (Light look), and the light it gives off itself (Dark look). Only then are the sums turned into color, once for each look. This is what keeps the picture clean:
+
+- **Order doesn't matter in a sum.** Petals can fold, cross and overlap freely. There is no sorting, no refraction of one petal in another, and no noise to filter out.
+- **Depth of field is exact.** Each bit of petal goes to one or two of five layers by how far out of focus it is. Every layer gets its own lens-shaped blur, and the layers are added back together, so nothing bleeds or cuts off at a petal's edge.
+- **Veins are drawn, not textured.** They fan out from the root of a petal and fork as it widens, so they stay hairlines at any zoom and fade out before they would flicker.
+
+### Time
 
 The Figma motion spec was transcribed keyframe-by-keyframe into `timeline/tracks.js`, including its cubic-bezier easings. Each frame is one pure function of time, so the live loop and the exported video match, and every ambient motion (flutter, breeze, light, camera float) completes whole cycles per loop so exports loop seamlessly.
 
@@ -129,13 +140,15 @@ The labels use **GT Planar Light**, from `public/fonts/GT-Planar-Light-Trial.otf
 
 | What | Where |
 | --- | --- |
-| Zoom, crop, focus point, depth of field, veins and spectrum of each step | `SHOTS` in `scene/shots.js` |
+| Zoom, crop, focus point, depth of field, veins and light of each step | `SHOTS` in `scene/shots.js` |
 | When the camera moves between steps | `SHOT_TIMING` in `timeline/tracks.js` |
 | Pace: overall, camera moves, bloom | `PLAYBACK_RATE` in `timeline/tracks.js`, `TIME_WARPS` in `timeline/timewarp.js` |
-| Glass: how far it bends, color split, light on the rim | `GLASS` in `scene/config.js` |
+| Glass: how far it bends, color split | `GLASS` in `scene/config.js` |
 | Blur outside the lens | `WINDOW_LOOK.outsideBlurLevel` in `scene/config.js` |
-| Flutter, breeze, breathing, turning light | `AMBIENT` in `scene/config.js` |
+| Flutter, breeze, breathing, gliding light | `AMBIENT` in `scene/config.js` |
 | Bud and open poses | `BLOOM_POSES` in `scene/config.js` |
 | How the words blur out | `labelBlur`, `labelOpacity` in `overlay/drawOverlay.js` |
-| Dark and Light colors | `scene/looks.js` |
+| Dark and Light colors, studio lights | `LOOKS` in `scene/looks.js` |
+| Vein pattern; how deeply each part of the flower is dyed | `veins()` and `PARTS` in `scene/silk.js` |
+| Slider and toggle: size, how milky the container is | `SLIDER`, `TOGGLE` in `timeline/tracks.js` |
 | Live and export quality | `QUALITY` in `scene/config.js` |

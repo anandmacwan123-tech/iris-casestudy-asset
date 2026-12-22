@@ -8,9 +8,8 @@ export const MODEL = {
   scale: 8,
   y: -3.4,
   rotationY: Math.PI / 4,
-  /** Subdivision levels that round the low-poly petals: as seen, and as seen through other petals. */
-  smoothing: 2,
-  captureSmoothing: 1
+  /** Subdivision levels that round the low-poly model. The petals are seen from very close. */
+  smoothing: { petals: 3, rest: 2 }
 }
 
 /**
@@ -18,18 +17,6 @@ export const MODEL = {
  * spaced so that it moves at one calm pace (bloomClip.js).
  */
 export const BLOOM_POSES = [3.35, 3.53, 3.75, 3.88, 3.99, 4.1, 5]
-
-/**
- * Depth of field, a thin-lens camera. How shallow it is (`aperture`) and what it
- * focuses on belong to each shot (shots.js); these are the shared limits, as
- * blur radii in px of a 1024px-tall frame.
- */
-export const LENS = {
-  /** Blur radius still read as sharp — the in-focus zone. */
-  sharpPx: 0.6,
-  /** Largest blur, for things almost touching the lens. */
-  maxPx: 36
-}
 
 /** The lab's resting focus portal: sharp centre, soft edges (RECORD_LOOK). */
 export const REST_PORTAL = { circle: 0.66, centerY: 0.5, feather: 0.4, blurLevel: 1.8 }
@@ -51,25 +38,20 @@ export const WINDOW_LOOK = {
 }
 
 /**
- * Liquid glass, measured from Figma's own render of the mockup (162:1493 and
- * 162:1488: refraction 1, depth 100, dispersion 1). The middle of the glass is
- * clear; within `band` px of the rim the image is pulled inwards by up to `bend`
- * px, which folds it back on itself. Sizes are Figma px at full size.
+ * Liquid glass, for the lens and for the toggle's container. Clear in the middle;
+ * within `band` px of the rim the image is stretched towards it, by up to `bend` px.
+ * `bend` stays well under a third of `band`: any more and the glass would smear the
+ * petals, then fold them back on themselves. Sizes are Figma px at full size.
  */
 export const GLASS = {
-  lens: { band: 56, bend: 78 },
-  /** Toggle container: smaller, and frosted (Figma frost 5 ≈ blur level 2). */
-  pill: { band: 14, bend: 11, frostLevel: 2 },
+  lens: { band: 84, bend: 20 },
+  /** Smaller, and frosted (Figma frost 5 ≈ blur level 2). */
+  pill: { band: 19, bend: 5, frostLevel: 2.4 },
   /** On a small, growing ring the band takes up to this much of the radius: a bead of glass. */
-  maxBandOfRadius: 0.6,
-  /**
-   * Dispersion: red bends this much more than green, blue this much less. Wider
-   * than Figma's own 1.14 / 0.87, so the color split still shows on a moving flower.
-   */
-  red: 1.26,
-  blue: 0.76,
-  /** Light on the rim: angle it comes from (deg, 0 = right, 90 = down) and brightness. */
-  light: { angle: 232, spread: 58, strength: 0.52 }
+  maxBandOfRadius: 0.8,
+  /** Dispersion: red bends this much more than green, blue this much less. */
+  red: 1.45,
+  blue: 0.55
 }
 
 /** The toggle's container opens a little as it fades in, together with its track. */
@@ -77,24 +59,20 @@ export const pillGrowth = (s) => 0.86 + (0.14 * (s.toggleTrackScale - 0.75)) / 0
 
 /** Loop-periodic ambient motion (whole cycles per ~50s loop → seamless video loops). */
 export const AMBIENT = {
-  /** Times the light circles the flower per loop: it keeps the glass colors gliding. */
-  lightTurns: 1,
+  /** The studio lights sway by this angle (radians), so the sheen keeps gliding over the petals. */
+  light: { angle: 0.2, cycles: 2 },
   /** The whole flower leaning in a breeze (radians, from the foot of the stem). */
   breezeStrength: 0.018,
   /** Each petal flexing on its own beat (radians at the tip). */
-  flutter: { angle: 0.05, cycles: 5 },
+  flutter: { angle: 0.045, cycles: 5 },
   /** The open flower breathing: how far it closes (of a full bloom), cycles per loop. */
   breath: { depth: 0.06, cycles: 4 },
   /** Camera float in degrees. */
   float: { azimuth: 1.6, elevation: 1 }
 }
 
-/**
- * `fboScale` sizes the refraction captures against the frame, `samples` is the
- * glass's refraction samples per pixel. The captures are only seen through rough
- * glass and the clean-up filter, so more of either costs time without showing.
- */
+/** `msaa` = samples per pixel along petal edges; `maxPixels` caps what live playback renders. */
 export const QUALITY = {
-  live: { dpr: [1, 1.5], fboScale: 0.6, samples: 4, msaa: 4, maxPixels: 1.7e6, bokehTaps: 110, autoResolution: true },
-  export: { dpr: 1, fboScale: 0.75, samples: 6, msaa: 4, maxPixels: Infinity, bokehTaps: 240 }
+  live: { dpr: [1, 2], msaa: 4, maxPixels: 2.2e6, autoResolution: true },
+  export: { dpr: 1, msaa: 4, maxPixels: Infinity }
 }

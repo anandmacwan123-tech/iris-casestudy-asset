@@ -8,7 +8,7 @@ import * as THREE from 'three'
  * outline and the surface once at load time. Position, normal and bone weights
  * all go through the same stencils, so the bloom animation drives the smoothed
  * petals exactly like the originals. UVs come along too: on the petals they run
- * from root to tip, which is what the veins follow (glass.js).
+ * from root to tip, which is what the veins follow (silk.js).
  *
  * Boundary edges use the cubic B-spline rule, which is what rounds the petals'
  * outlines. Sharp boundary corners (leaf and petal tips) are pinned.

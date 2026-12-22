@@ -174,12 +174,12 @@ export const SHOT_TIMING = {
   color: { in: [59.4, 74.6], out: [89.2, 102.6] }
 }
 
-/** Slider geometry in frame px. */
-export const SLIDER = { left: 95, centerY: 512, width: 578 }
+/** Slider geometry in frame px, and the opacity of the track ahead of the knob. */
+export const SLIDER = { left: 95, centerY: 512, width: 578, track: 0.24 }
 
 /**
- * Light / dark toggle (new design, 162:1488): a 20px knob on a thin track inside
- * a glass pill. The pill is centred on the track so both ends have equal room.
+ * Light / dark toggle (after 162:1488): a 20px knob in a frosted pill, nothing
+ * else. `width` is how far the knob travels; the pill is centred on that.
  */
 export const TOGGLE = {
   trackLeft: 359,
@@ -189,11 +189,10 @@ export const TOGGLE = {
   lightLeft: 209,
   darkLeft: 513,
   labelCapTop: 507,
-  /** Opacity of the word that isn't selected, and of the track. */
-  dim: 0.3,
-  track: 0.2,
-  /** How milky the container turns on the Light flower, to keep the dark knob clear. */
-  milk: 0.45
+  /** Opacity of the word that isn't selected. */
+  dim: 0.4,
+  /** How milky the container is on the Light and on the Dark flower. */
+  veil: { light: 0.42, dark: 0.13 }
 }
 /** Rings rest at `top`; a growing ring travels `travelY` up to the window. */
 export const RING = { top: 877.79, size: 20, travelY: RING_TRAVEL_Y }

@@ -159,11 +159,9 @@ export async function exportLoop({
     const firstFrame = Math.round(startAt * fps)
     const showFrame = (i) => controller.freezeAt(timelineAtReal(((firstFrame + i) / loopFrames) * LOOP_DURATION))
 
-    // Warm-up frames: compile shaders and let the refraction captures settle (petals
-    // see each other through last frame's capture), so the loop's first frame
-    // matches its last
+    // Warm up: compile the shaders at this size. No frame depends on the one before it
     showFrame(0)
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 2; i++) {
       three.advance(performance.now())
       await nextFrame()
     }
