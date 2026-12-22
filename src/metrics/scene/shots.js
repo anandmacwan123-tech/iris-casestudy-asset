@@ -8,7 +8,8 @@ import { AMBIENT } from './config.js'
  *
  * Shared rules: one subject and one line of movement per shot. The control always
  * sits on something calm. The camera never circles the flower; it leans in, steps
- * back and leans in again, always within about 50° of the same side.
+ * back and leans in again, always within about 50° of the same side. Only FOCUS dips
+ * just below the flower, which makes it a view of its own.
  *
  * Each framing is an orbit around a point:
  *
@@ -42,20 +43,25 @@ export const SHOTS = {
     life: 1
   },
   /**
-   * FOCUS needs something near, something far and room in between. Petals fill the
-   * left, one tall leaf stands far behind on the right, the slider crosses the gap.
-   * The focus finds the upright petal first, then the heart, then the leaf, while the
-   * camera eases round so that the leaf steps in from the edge.
+   * FOCUS looks up from just below, along the one petal that reaches for the camera. It
+   * crosses the lens like a wave: close by on the left, the heart further back on the right.
+   * So the focus glides along it together with the knob, from the petal's colorful edge to
+   * the heart, briefly past it to the far petals, and back. The camera slides along until
+   * the heart stands above the knob. Below the slider there is only quiet ground, with the
+   * stem and the tips of the leaves.
+   *
+   * The last angle is a fine one: 2° higher, a petal behind peeks out as a hard edge in the
+   * blur; lower, the petals next to the heart line up into slivers.
    */
   focus: {
-    from: { target: [0.745, 0.99, 1.036], azimuth: 46, elevation: 11, distance: 2.5, fov: 48 },
-    to: { target: [0.796, 0.978, 1.099], azimuth: 35, elevation: 8, distance: 2.42, fov: 48 },
+    from: { target: [0.341, 0.737, 1.498], azimuth: 61, elevation: -9.5, distance: 1.66, fov: 57 },
+    to: { target: [0.397, 0.714, 1.427], azimuth: 64.5, elevation: -8, distance: 1.55, fov: 58 },
     drift: [0.36, 0.72],
-    aperture: 92,
-    /** The slider racks focus from `near` to `far`. */
-    near: [0.94, 1.4, 1.66],
-    far: [-1.4, 0.5, -2.2],
-    life: 0.6
+    aperture: 58,
+    /** The slider racks focus from `near` to `far`; where it settles, the heart is sharp. */
+    near: [1.13, 0.59, 1.94],
+    far: [-2.1, 1.15, 0.2],
+    life: 0.5
   },
   /**
    * BLOOM is the one moment to see the flower whole: straight on, centred on its

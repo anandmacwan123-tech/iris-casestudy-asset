@@ -12,7 +12,7 @@ import { LOOP_SECONDS, PLAYBACK_RATE } from './tracks.js'
 export const TIME_WARPS = [
   // Camera glides into the focus close-up
   { from: 7, to: 15, rate: 0.72, soft: 2 },
-  // Focus racks from the nearest petal to the far leaves
+  // Focus racks from the nearest petal to the heart
   { from: 20.5, to: 30, rate: 0.62, soft: 1.5 },
   // Bloom ring opens and the flower folds back into a bud
   { from: 38, to: 46.5, rate: 0.5, soft: 1.5 },

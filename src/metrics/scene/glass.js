@@ -335,15 +335,45 @@ const VIEW = /* glsl */ `
     light = shine + uRimLight * rim.y + uTintLight * through * seen.rgb / max(seen.a, 1e-4);
   }
 
+  // The same for this sheet itself. Where it folds over itself, only texels from the same side of the
+  // fold count: so the fold has a clean edge, no matter how much finer this picture is than the atlas
+  void colorHere(vec2 at, Surface s, out vec3 dark, out vec3 light) {
+    vec2 spot = at * uTileSize - 0.5;
+    vec2 first = floor(spot);
+    vec2 slope = vec2(dFdx(vTurn.w), dFdy(vTurn.w)) * uWindows[uSheet].zw * uFrame.xy / uTileSize;
+    float same = 0.004 + 0.5 * (abs(slope.x) + abs(slope.y));
+    ivec2 corner = ivec2(uSheet % TILES.x, uSheet / TILES.x) * ivec2(uTileSize);
+    vec4 seenDark = vec4(0.0), seenLight = vec4(0.0);
+    for (int i = 0; i < 4; i++) {
+      vec2 to = vec2(i % 2, i / 2);
+      ivec2 texel = corner + ivec2(clamp(first + to, vec2(0.0), uTileSize - 1.0));
+      vec4 place = texelFetch(tPlace, texel, 0);
+      if (place.a < 0.5) continue;
+      vec2 near = 1.0 - abs(first + to - spot);
+      float off = place.r / place.a + uMiddle - vTurn.w - dot(slope, first + to - spot);
+      float share = near.x * near.y * (1.0 - smoothstep(same, 3.0 * same, abs(off)));
+      seenDark += share * texelFetch(tLitDark, texel, 0);
+      seenLight += share * texelFetch(tLitLight, texel, 0);
+    }
+    if (seenDark.a < 0.02) {
+      colorOf(uSheet, at, s.shine, s.rim, s.through, dark, light);
+      return;
+    }
+    dark = s.shine + uRimDark * s.rim.x + uTintDark * s.through * seenDark.rgb / seenDark.a;
+    light = s.shine + uRimLight * s.rim.y + uTintLight * s.through * seenLight.rgb / seenDark.a;
+  }
+
   void main() {
-    // What is out of focus comes from the atlas instead
-    float sharp = sharpness(uSheet, blurAt(vToEye.z));
+    // What is out of focus comes from the atlas instead. So does glass that drops off so steeply that
+    // the blur next to it reaches across: from one px to the next, it grows by more than that px
+    float growth = uLens.x * uFrame.z * length(vec2(dFdx(1.0 / vTurn.w), dFdy(1.0 / vTurn.w)));
+    float sharp = sharpness(uSheet, blurAt(vToEye.z)) * (1.0 - smoothstep(0.5, 1.0, growth));
     oDark = oLight = vec4(0.0);
     if (sharp <= 0.0) return;
     vec2 frame = gl_FragCoord.xy / uFrame.xy;
     Surface s = surfaceAt();
     vec3 dark, light;
-    colorOf(uSheet, toTile(uSheet, frame), s.shine, s.rim, s.through, dark, light);
+    colorHere(toTile(uSheet, frame), s, dark, light);
 
     // Two sheets that pass through each other ease from one into the other
     const float EASE = ${glsl(EASE)};

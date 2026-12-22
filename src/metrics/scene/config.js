@@ -42,11 +42,11 @@ export const WINDOW_LOOK = {
 /**
  * Liquid glass, for the lens and for the toggle's container. Clear in the middle;
  * within `band` px of the rim the image is stretched towards it, by up to `bend` px.
- * `bend` stays well under a third of `band`: any more and the glass would smear the
- * petals, then fold them back on themselves. Sizes are Figma px at full size.
+ * `bend` has to stay below 0.29 × `band`: any more and the glass would fold the petals
+ * back on themselves at the rim. Sizes are Figma px at full size.
  */
 export const GLASS = {
-  lens: { band: 84, bend: 20 },
+  lens: { band: 84, bend: 24 },
   /** Smaller, and frosted (Figma frost 5 ≈ blur level 2). */
   pill: { band: 19, bend: 5, frostLevel: 2.4 },
   /** On a small, growing ring the band takes up to this much of the radius: a bead of glass. */

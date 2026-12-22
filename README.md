@@ -6,7 +6,7 @@ A slow, ~50 s loop that walks through three parameters of the flower. It is the 
 
 | Step | What happens |
 | --- | --- |
-| **Focus** | A close-up with something near, something far and room in between: petals fill the left, one tall leaf stands far behind on the right, and the slider crosses the gap. It racks focus from the upright petal over the heart to the leaf, like a real camera: blur follows the difference in dioptres (1 / distance), so control is finest up close. |
+| **Focus** | A view from just below, along the one petal that reaches for the camera. It crosses the lens like a wave: close by on the left, the heart further back on the right. The focus glides along it together with the knob, from the petal's colorful edge to the heart, and settles there, right above the knob. The slider lies on quiet ground. It works like a real camera: blur follows the difference in dioptres (1 / distance), so control is finest up close. |
 | **Bloom** | The one moment to see the flower whole: straight on and centered, like a botanical plate. The flower folds into a bud with air around it, then the slider slowly opens it. The camera only moves closer as the petals settle, so they stay inside the lens all the way. When you drag the slider, the flower eases after your finger. |
 | **Color** | A macro of a single petal, sweeping from the heart across the whole lens, close enough for its folds to carry the light and the dark, with the colorful heart below the toggle. The toggle, a round knob in a frosted container, crossfades the lens from the Light to the Dark look. The controls stay dark throughout, and turn cream only as the lens goes dark. |
 
@@ -117,7 +117,7 @@ The lab looks that up at random spots of the previous frame, which shows as grai
 - **Each petal has its own picture.** All sheets are drawn side by side into one atlas, so a petal always knows what is behind it, even where another one covers it. The picture is cut to the petal's size on screen, so small petals get as much detail as large ones.
 - **The light between petals is solved, not guessed.** First exactly, for two flat sheets mirroring each other, then with a few real bounces that bend and split it.
 - **Refraction follows the ray.** Every point looks through the glass in 16 even steps from the least bent color (red) to the most bent (blue), so edges fan out smoothly.
-- **Depth of field is per petal.** Each one blurs by itself, hidden parts included, and they are put back together nearest first, like in a real camera. What is in focus comes from a full-size, anti-aliased picture.
+- **Depth of field is per petal.** Each one blurs by itself, hidden parts included, and they are put back together nearest first, like in a real camera. What is in focus comes from a full-size, anti-aliased picture. Where a petal bends away steeply, the blur next to it reaches across, so no hard line stays behind.
 
 The sky is a soft blue dome with one low sun instead of the lab's photo, whose thin orange horizon left copper streaks on the petals.
 

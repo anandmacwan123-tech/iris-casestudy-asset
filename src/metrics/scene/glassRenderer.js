@@ -474,12 +474,37 @@ function createSoften() {
     uniform sampler2D tDark, tLight;
     uniform float uMiddle;
     const mat2 GOLDEN = mat2(-0.73736887, 0.67549029, -0.67549029, -0.73736887);
+
+    // How far this sheet is out of focus around here. Where it folds over itself or drops off steeply,
+    // its blur changes so abruptly that it would show as a line. In a real camera, the blur next to it
+    // reaches across: so this looks further and further around, for as long as the blur reaches as far
+    float blurAround(vec2 uv, float blur) {
+      float reached = 1.0;
+      for (float reach = 2.0; reach < 40.0; reach *= 2.0) {
+        vec2 around = reach * uFrame.z / uFrame.xy / uWindows[self].zw;
+        float lod = max(0.0, 0.5 * log2(around.x * uTileSize.x * around.y * uTileSize.y));
+        vec2 sum = vec2(0.0);
+        for (int i = 0; i < 4; i++) {
+          vec4 place = placeAt(self, uv + 0.6 * around * (vec2(i % 2, i / 2) * 2.0 - 1.0), lod);
+          if (place.a > 0.002) sum += place.a * vec2(blurAt(uMiddle + place.r / place.a), 1.0);
+        }
+        float average = sum.y > 0.0 ? sum.x / sum.y : blur;
+        reached *= smoothstep(0.5, 1.0, average / reach);
+        if (reached < 0.004) break;
+        blur = mix(blur, average, reached);
+      }
+      return blur;
+    }
+
     void main() {
       locate();
       oDark = oLight = vec4(0.0);
       if (unused()) return;
       vec2 uv = tileUv();
-      vec2 disc = max(blurAt(uMiddle + distanceAt(uv)), leastBlur(self)) * uFrame.z / uFrame.xy / uWindows[self].zw;
+      vec2 px = uFrame.z / uFrame.xy / uWindows[self].zw;
+      float blur = blurAt(uMiddle + distanceAt(uv));
+      if (!within(1.5 * max(blur, leastBlur(self)) * px, uv)) return; // nowhere near it
+      vec2 disc = max(blurAround(uv, blur), leastBlur(self)) * px;
       if (!within(disc, uv)) return;
       // Each tap stands for its share of the disc
       float texels = 3.1416 * disc.x * uTileSize.x * disc.y * uTileSize.y;
@@ -563,13 +588,17 @@ function createCompose() {
           if (place.a > 0.02) nearest = min(nearest, uMiddle + place.r / place.a);
         }
 
+        // Whether the full-size picture shows anything right around here
+        float shown = whole;
+        for (int i = 0; i < 4; i++) shown = max(shown, texture(tSharpDark, vUv + 1.5 * (vec2(i % 2, i / 2) * 2.0 - 1.0) / uFrame.xy).a);
+
         float clear = 1.0; // how freely we see what is in focus
         for (int j = 0; j < SHEETS; j++) {
           if (a[j] == 0.0) continue;
           // The share of this sheet that is in the full-size picture: what is in focus, unless hidden
           float there = sharpness(j, blurAt(z[j])) * (1.0 - smoothstep(0.02, 0.05, (z[j] - nearest) / z[j]));
           // That share needs no soft edge around its clean outline
-          float fringe = there * (1.0 - smoothstep(0.6, 0.9, a[j]));
+          float fringe = there * shown * (1.0 - smoothstep(0.6, 0.9, a[j]));
           a[j] *= (1.0 - fringe) / (1.0 - min(whole, a[j] * fringe));
           over[j] = (1.0 - there) * smoothstep(0.0, 0.04, (focusZ - z[j]) / focusZ);
           clear *= 1.0 - a[j] * over[j];
