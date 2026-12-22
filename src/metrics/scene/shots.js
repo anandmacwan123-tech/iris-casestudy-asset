@@ -34,7 +34,10 @@ import { AMBIENT } from './config.js'
  * where every movement is magnified.
  */
 export const SHOTS = {
-  /** The whole flower, as in the Figma frame. */
+  /**
+   * The start: the flower comes in from the left and one petal sweeps across the frame,
+   * with quiet space above it. The leaves lead down to the words.
+   */
   rest: {
     from: { target: [-0.7, 0.35, -0.6], azimuth: 46.9, elevation: 19.2, distance: 4.5, fov: 58 },
     aperture: 0,
@@ -50,7 +53,7 @@ export const SHOTS = {
    * camera eases round so that the leaf steps in from the edge.
    */
   focus: {
-    from: { target: [0.745, 0.990, 1.036], azimuth: 46, elevation: 11, distance: 2.5, fov: 48 },
+    from: { target: [0.745, 0.99, 1.036], azimuth: 46, elevation: 11, distance: 2.5, fov: 48 },
     to: { target: [0.796, 0.978, 1.099], azimuth: 35, elevation: 8, distance: 2.42, fov: 48 },
     drift: [0.36, 0.72],
     aperture: 92,
