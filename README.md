@@ -28,7 +28,7 @@ The words keep one size. While a step is open only its own word stays; the other
 | Route | What |
 | --- | --- |
 | `/` | The animation |
-| `/record` | The animation plus a panel that exports one seamless loop as **MP4 / WebM** in any **aspect ratio** (3:4 Figma, 4:5, 9:16, 1:1, 4:3, 16:9 or free), at preset sizes or a **custom width × height**, 24/30/60 fps. The stage previews the chosen frame. Rendering is frame-stepped and deterministic at high quality, so it runs slower than real time. Needs WebCodecs (Chrome / Edge / Safari 17+). |
+| `/record` | The animation plus a panel that exports one seamless loop as **MP4 / WebM** in any **aspect ratio** (3:4 Figma, 4:5, 9:16, 1:1, 4:3, 16:9 or free), at preset sizes or a **custom width × height**, 24/30/60 fps. The stage previews the chosen frame. Rendering is frame-stepped and deterministic at high quality, so it runs slower than real time. MP4 opens everywhere, WebM keeps the finest veins. Needs WebCodecs (Chrome / Edge / Safari 17+). |
 | `/lab` | The original Glass Texture Lab (Leva controls). Docs: [`src/lab/README.md`](src/lab/README.md) |
 | `/lab/record` | The lab's record studio |
 

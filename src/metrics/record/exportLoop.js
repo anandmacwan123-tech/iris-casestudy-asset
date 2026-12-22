@@ -5,6 +5,7 @@ import {
   Output,
   QUALITY_VERY_HIGH,
   WebMOutputFormat,
+  canEncodeVideo,
   getFirstEncodableVideoCodec
 } from 'mediabunny'
 import { drawOverlay } from '../overlay/drawOverlay.js'
@@ -144,12 +145,18 @@ export async function exportLoop({
         `This browser can't encode ${format.toUpperCase()} at ${width} × ${height}. Try a smaller size or the other format.`
       )
 
+    // MP4 is normally encoded by the computer's video chip. Without one, browsers use a
+    // simple encoder that skips whatever barely changes: moving petals leave specks behind,
+    // and their veins fade at every key frame. So there each frame is stored whole, which
+    // makes a bigger file, but a clean and steady one.
+    const wholeFrames =
+      codec === 'avc' &&
+      !(await canEncodeVideo(codec, { width, height, bitrate: QUALITY_VERY_HIGH, hardwareAcceleration: 'prefer-hardware' }))
+
     const source = new CanvasSource(frameCanvas, {
       codec,
-      bitrate: QUALITY_VERY_HIGH,
-      // Seconds. A key frame redraws the whole picture, and in a scene this slow and dark
-      // that shows as a faint pulse: few of them, but enough to scrub through the video
-      keyFrameInterval: 5
+      bitrate: wholeFrames ? (width * height * fps) / 2 : QUALITY_VERY_HIGH, // the first is a ceiling, rarely reached
+      keyFrameInterval: wholeFrames ? 0 : 2 // seconds
     })
     output.addVideoTrack(source, { frameRate: fps })
     await output.start()
