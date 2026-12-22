@@ -147,7 +147,9 @@ export async function exportLoop({
     const source = new CanvasSource(frameCanvas, {
       codec,
       bitrate: QUALITY_VERY_HIGH,
-      keyFrameInterval: 1
+      // Seconds. A key frame redraws the whole picture, and in a scene this slow and dark
+      // that shows as a faint pulse: few of them, but enough to scrub through the video
+      keyFrameInterval: 5
     })
     output.addVideoTrack(source, { frameRate: fps })
     await output.start()
