@@ -6,7 +6,7 @@
   "compatibility_date": "2025-09-01",
   "assets": {
     "directory": "./dist",
-    // Client-side routes (/record, /lab, /lab/record) all serve index.html
+    // Client-side routes (/record, /ambient, /lab, /lab/record) all serve index.html
     "not_found_handling": "single-page-application"
   }
 }

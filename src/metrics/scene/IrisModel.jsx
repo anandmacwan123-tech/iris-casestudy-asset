@@ -6,11 +6,8 @@ import { LOOP_DURATION } from '../timeline/timewarp.js'
 import { clamp01 } from '../timeline/easing.js'
 import { makeBloomClip } from './bloomClip.js'
 import { AMBIENT, BLOOM_POSES, MODEL } from './config.js'
+import { MODEL_URL, makeGlassFlower } from './glassFlower.js'
 import { cameraPose } from './shots.js'
-import { createSheetMaterials } from './glass.js'
-import { smoothSkinnedGeometry } from './smoothGeometry.js'
-
-const MODEL_URL = '/Iris_animated.glb'
 
 /**
  * Petal and leaf bone chains, root → tip (the GLB's own rig). Each gets a small
@@ -36,16 +33,6 @@ function findFlutterBones(scene) {
       return bone && { bone, base: bone.quaternion.clone(), chain, link }
     })
   ).filter(Boolean)
-}
-
-/** The stem is a tube that ends in mid-air. Its lowest ring moves down, so it grows out of the picture. */
-function lengthenStem(source, by) {
-  const geometry = source.clone()
-  const { position } = geometry.attributes
-  geometry.computeBoundingBox()
-  const end = geometry.boundingBox.min.y + 0.002
-  for (let i = 0; i < position.count; i++) if (position.getY(i) < end) position.setY(i, position.getY(i) - by)
-  return geometry
 }
 
 // `phase` runs 0 → 2π once per loop; every term is a whole number of cycles
@@ -82,22 +69,7 @@ export function IrisModel({ glass, controller, onReady }) {
   const sway = useMemo(() => new THREE.Group(), [])
 
   useLayoutEffect(() => {
-    const meshes = []
-    scene.traverse((child) => {
-      if (child.isSkinnedMesh) meshes.push(child)
-    })
-    meshes.forEach((mesh, index) => {
-      mesh.frustumCulled = false
-      // Once per page: the GLTF is cached and comes back as we left it
-      if (!mesh.userData.cage) {
-        if (mesh.name === 'Trunk') mesh.geometry = lengthenStem(mesh.geometry, MODEL.moreStem / MODEL.scale)
-        mesh.userData.cage = mesh.geometry
-        // Round the low-poly outlines for the close-ups
-        mesh.geometry = smoothSkinnedGeometry(mesh.geometry, MODEL.smoothing[/Petal/.test(mesh.name) ? 'petals' : 'rest'])
-      }
-      mesh.userData.glass = createSheetMaterials(index, glass.uniforms, MODEL.tuck[mesh.name])
-      mesh.material = mesh.userData.glass.view
-    })
+    const meshes = makeGlassFlower(scene, glass.uniforms)
     glass.meshes = meshes
     return () => {
       glass.meshes = []

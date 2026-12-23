@@ -126,6 +126,32 @@ export const createKawaseUp = () =>
   `
   )
 
+// ——— From linear light to what a screen shows: a film curve (ACES), then sRGB ———
+
+const DEVELOP = /* glsl */ `
+    vec3 ACESFilmic(vec3 x) {
+      return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+    }
+
+    vec3 linearToSRGB(vec3 v) {
+      return mix(pow(v, vec3(0.41666)) * 1.055 - vec3(0.055), v * 12.92, vec3(lessThanEqual(v, vec3(0.0031308))));
+    }
+`
+
+/** The plain picture, without a lens in front of it. */
+export const createDevelop = () =>
+  pass(
+    { tMap: null, uExposure: 1 },
+    /* glsl */ `
+    uniform sampler2D tMap;
+    uniform float uExposure;
+    ${DEVELOP}
+    void main() {
+      outColor = vec4(linearToSRGB(ACESFilmic(texture(tMap, vUv).rgb * uExposure)), 1.0);
+    }
+  `
+  )
+
 // ——— Composite: blurred flower outside, lens + frosted toggle inside ———
 
 /**
@@ -251,14 +277,7 @@ export const createComposite = () =>
       return clamp((r - radius + band) / max(band, 1e-3), 0.0, 1.0);
     }
 
-    vec3 ACESFilmic(vec3 x) {
-      return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
-    }
-
-    vec3 linearToSRGB(vec3 v) {
-      return mix(pow(v, vec3(0.41666)) * 1.055 - vec3(0.055), v * 12.92, vec3(lessThanEqual(v, vec3(0.0031308))));
-    }
-
+    ${DEVELOP}
     void main() {
       vec2 q = (vec2(vUv.x, 1.0 - vUv.y) * uSize - uOrigin) / uScale;
 

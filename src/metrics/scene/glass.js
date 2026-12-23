@@ -62,6 +62,11 @@ export function createGlassUniforms() {
     uRays: uniform(new THREE.Vector3()),
     /** Depth of field: blur in px per dioptre, focus in dioptres. */
     uLens: uniform(new THREE.Vector2(0, 0.3)),
+    /** Through the lens (see createSheetMaterials): from which point of it, the shift within a pixel, and the share of this picture. */
+    uLensPoint: uniform(new THREE.Vector4()),
+    uShare: uniform(1),
+    tPaintedDark: uniform(null),
+    tPaintedLight: uniform(null),
     /** Distances are stored relative to this one, because half floats are finest around 0. */
     uMiddle: uniform(4),
     /** Size of the frame in px, and how many of them make one px of the 1024px-tall reference. */
@@ -177,6 +182,12 @@ const VERTEX = /* glsl */ `
     uniform int uSheet;
     ${ATLAS_MAP}
   #endif
+  #ifdef THROUGH_LENS
+    uniform vec4 uLensPoint;
+    uniform vec2 uLens;
+    uniform vec3 uFrame;
+    out vec3 vSeen; // where the middle of the lens sees this point
+  #endif
   centroid out vec3 vNormalV;
   centroid out vec3 vToEye;
   out vec4 vTurn; // normal, distance
@@ -200,6 +211,12 @@ const VERTEX = /* glsl */ `
       vec2 tile = (0.5 * (gl_Position.xy + gl_Position.w) - gl_Position.w * uWindows[uSheet].xy) / uWindows[uSheet].zw;
       vec2 corner = vec2(uSheet % TILES.x, uSheet / TILES.x);
       gl_Position.xy = 2.0 * (corner * gl_Position.w + tile) / vec2(TILES) - gl_Position.w;
+    #endif
+    #ifdef THROUGH_LENS
+      // From elsewhere on the lens, whatever is out of focus is somewhere else in the picture
+      vSeen = gl_Position.xyw;
+      float shift = uLens.x * uFrame.z * (uLens.y - 1.0 / max(-mvPosition.z, 0.05));
+      gl_Position.xy += 2.0 * (uLensPoint.xy * shift + uLensPoint.zw) / uFrame.xy * gl_Position.w;
     #endif
   }
 `
@@ -339,21 +356,24 @@ const VIEW = /* glsl */ `
   // fold count: so the fold has a clean edge, no matter how much finer this picture is than the atlas
   void colorHere(vec2 at, Surface s, out vec3 dark, out vec3 light) {
     vec2 spot = at * uTileSize - 0.5;
-    vec2 first = floor(spot);
     vec2 slope = vec2(dFdx(vTurn.w), dFdy(vTurn.w)) * uWindows[uSheet].zw * uFrame.xy / uTileSize;
     float same = 0.004 + 0.5 * (abs(slope.x) + abs(slope.y));
     ivec2 corner = ivec2(uSheet % TILES.x, uSheet / TILES.x) * ivec2(uTileSize);
     vec4 seenDark = vec4(0.0), seenLight = vec4(0.0);
-    for (int i = 0; i < 4; i++) {
-      vec2 to = vec2(i % 2, i / 2);
-      ivec2 texel = corner + ivec2(clamp(first + to, vec2(0.0), uTileSize - 1.0));
-      vec4 place = texelFetch(tPlace, texel, 0);
-      if (place.a < 0.5) continue;
-      vec2 near = 1.0 - abs(first + to - spot);
-      float off = place.r / place.a + uMiddle - vTurn.w - dot(slope, first + to - spot);
-      float share = near.x * near.y * (1.0 - smoothstep(same, 3.0 * same, abs(off)));
-      seenDark += share * texelFetch(tLitDark, texel, 0);
-      seenLight += share * texelFetch(tLitLight, texel, 0);
+    // Right at the edge, the nearest ones may all be from the other side: then a little further away
+    for (int reach = 1; reach < 4 && seenDark.a < 0.02; reach++) {
+      vec2 first = floor(spot) + 1.0 - float(reach);
+      for (int i = 0; i < 4 * reach * reach; i++) {
+        vec2 to = vec2(i % (2 * reach), i / (2 * reach));
+        ivec2 texel = corner + ivec2(clamp(first + to, vec2(0.0), uTileSize - 1.0));
+        vec4 place = texelFetch(tPlace, texel, 0);
+        if (place.a < 0.5) continue;
+        vec2 near = 1.0 - abs(first + to - spot) / float(reach);
+        float off = place.r / place.a + uMiddle - vTurn.w - dot(slope, first + to - spot);
+        float share = near.x * near.y * (1.0 - smoothstep(same, 3.0 * same, abs(off)));
+        seenDark += share * texelFetch(tLitDark, texel, 0);
+        seenLight += share * texelFetch(tLitLight, texel, 0);
+      }
     }
     if (seenDark.a < 0.02) {
       colorOf(uSheet, at, s.shine, s.rim, s.through, dark, light);
@@ -363,14 +383,58 @@ const VIEW = /* glsl */ `
     light = s.shine + uRimLight * s.rim.y + uTintLight * s.through * seenLight.rgb / seenDark.a;
   }
 
+  #ifdef THROUGH_LENS
+    in vec3 vSeen;
+    uniform float uShare;
+    uniform sampler2D tPaintedDark, tPaintedLight; // the picture from the middle of the lens
+
+    // This very point of the sheet in that picture; false if something was in front of it
+    bool painted(vec2 frame) {
+      vec2 spot = frame * uFrame.xy - 0.5;
+      vec2 first = floor(spot);
+      vec2 slope = vec2(dFdx(vTurn.w), dFdy(vTurn.w));
+      float same = 0.004 + 0.5 * (abs(slope.x) + abs(slope.y));
+      vec3 dark = vec3(0.0), light = vec3(0.0);
+      float total = 0.0;
+      for (int i = 0; i < 4; i++) {
+        vec2 to = first + vec2(i % 2, i / 2);
+        if (any(lessThan(to, vec2(0.0))) || any(greaterThanEqual(to, uFrame.xy))) continue;
+        vec4 there = texelFetch(tPaintedDark, ivec2(to), 0);
+        if (there.a < 0.5) continue;
+        vec4 other = texelFetch(tPaintedLight, ivec2(to), 0);
+        vec2 near = 1.0 - abs(to - spot);
+        float off = other.a + uMiddle - vTurn.w - dot(slope, to - spot);
+        float share = near.x * near.y * (1.0 - smoothstep(same, 3.0 * same, abs(off)));
+        dark += share * there.rgb;
+        light += share * other.rgb;
+        total += share;
+      }
+      if (total < 0.02) return false;
+      oDark = vec4(dark / total, 1.0);
+      oLight = vec4(light / total, 0.0);
+      return true;
+    }
+  #endif
+
   void main() {
-    // What is out of focus comes from the atlas instead. So does glass that drops off so steeply that
-    // the blur next to it reaches across: from one px to the next, it grows by more than that px
-    float growth = uLens.x * uFrame.z * length(vec2(dFdx(1.0 / vTurn.w), dFdy(1.0 / vTurn.w)));
-    float sharp = sharpness(uSheet, blurAt(vToEye.z)) * (1.0 - smoothstep(0.5, 1.0, growth));
-    oDark = oLight = vec4(0.0);
-    if (sharp <= 0.0) return;
-    vec2 frame = gl_FragCoord.xy / uFrame.xy;
+    #ifdef THROUGH_LENS
+      // Color and coverage, color and blur (px)
+      float blur = blurAt(vToEye.z) * uFrame.z;
+      vec2 frame = 0.5 + 0.5 * vSeen.xy / vSeen.z;
+      if (painted(frame)) {
+        oDark *= uShare;
+        oLight = uShare * vec4(oLight.rgb, blur);
+        return;
+      }
+    #else
+      // What is out of focus comes from the atlas instead. So does glass that drops off so steeply that
+      // the blur next to it reaches across: from one px to the next, it grows by more than that px
+      float growth = uLens.x * uFrame.z * length(vec2(dFdx(1.0 / vTurn.w), dFdy(1.0 / vTurn.w)));
+      float sharp = sharpness(uSheet, blurAt(vToEye.z)) * (1.0 - smoothstep(0.5, 1.0, growth));
+      oDark = oLight = vec4(0.0);
+      if (sharp <= 0.0) return;
+      vec2 frame = gl_FragCoord.xy / uFrame.xy;
+    #endif
     Surface s = surfaceAt();
     vec3 dark, light;
     colorHere(toTile(uSheet, frame), s, dark, light);
@@ -392,8 +456,13 @@ const VIEW = /* glsl */ `
       dark = mix(dark, otherDark, share);
       light = mix(light, otherLight, share);
     }
-    oDark = sharp * vec4(squash(dark), 1.0);
-    oLight = sharp * vec4(squash(light), vToEye.z - uMiddle);
+    #ifdef THROUGH_LENS
+      oDark = uShare * vec4(squash(dark), 1.0);
+      oLight = uShare * vec4(squash(light), blur);
+    #else
+      oDark = sharp * vec4(squash(dark), 1.0);
+      oLight = sharp * vec4(squash(light), vToEye.z - uMiddle);
+    #endif
   }
 `
 
@@ -403,6 +472,7 @@ const VIEW = /* glsl */ `
  *   mask   its outline there, anti-aliased
  *   depth  comes before the view, so that only what is visible gets worked out
  *   view   the sheet as the camera sees it, at full size
+ *   lensDepth, lensView   the same from another point of the lens, added to the pictures before
  * `tuck` moves it a touch further away, so that it doesn't poke through its neighbours.
  */
 export function createSheetMaterials(sheet, shared, tuck = 0) {
@@ -424,6 +494,13 @@ export function createSheetMaterials(sheet, shared, tuck = 0) {
     tile: make(TILE, { defines: { IN_ATLAS: 1 } }),
     mask: make(MASK, { defines: { IN_ATLAS: 1 }, depthTest: false }),
     depth: make(DEPTH, { colorWrite: false }),
-    view: make(VIEW)
+    view: make(VIEW),
+    lensDepth: make(DEPTH, { defines: { THROUGH_LENS: 1 }, colorWrite: false }),
+    lensView: make(VIEW, {
+      defines: { THROUGH_LENS: 1 },
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.OneFactor,
+      blendDst: THREE.OneFactor
+    })
   }
 }

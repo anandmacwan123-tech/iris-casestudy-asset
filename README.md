@@ -29,6 +29,7 @@ The words keep one size. While a step is open only its own word stays; the other
 | --- | --- |
 | `/` | The animation |
 | `/record` | The animation plus a panel that exports one seamless loop as **MP4 / WebM** in any **aspect ratio** (3:4 Figma, 4:5, 9:16, 1:1, 4:3, 16:9 or free), at preset sizes or a **custom width × height**, 24/30/60 fps. The stage previews the chosen frame. Rendering is frame-stepped and deterministic at high quality, so it runs slower than real time. MP4 opens everywhere, WebM keeps the finest gradients. Needs WebCodecs (Chrome / Edge / Safari 17+). |
+| `/ambient` | Nothing but the flower, in its Dark look, moving in very gentle air: a seamless 20 s loop, framed for 16:9. `?t=5` stops it at 5 seconds. |
 | `/lab` | The original Glass Texture Lab (Leva controls). Docs: [`src/lab/README.md`](src/lab/README.md) |
 | `/lab/record` | The lab's record studio |
 
@@ -79,7 +80,7 @@ npm run cf:dev
 
 ```
 src/
-  main.jsx                  /lab* → lab, everything else → metrics
+  main.jsx                  /lab* → lab, /ambient → ambient, everything else → metrics
   metrics/
     MetricsApp.jsx          stage (3:4, ?aspect=…, or the /record frame), overlay canvas, pointer + a11y controls
     layout.js               fits the Figma composition into any frame (overlay, lens, blur, camera)
@@ -97,6 +98,7 @@ src/
       glass.js              one petal: how it bends, splits, mirrors and glows
       glassRenderer.js      all of them together: light between petals, both looks, depth of field
       windows.js            which part of the frame each petal's picture shows
+      glassFlower.js        turns the model into smooth sheets of glass
       IrisModel.jsx         the skinned iris: bloom, flutter, breeze
       bloomClip.js          the GLB's bloom, re-timed to open at one calm pace
       smoothGeometry.js     rounds the low-poly petals for the close-ups
@@ -105,6 +107,11 @@ src/
       autoResolution.js     fewer pixels on slow computers, live page only
       IrisCanvas.jsx        R3F canvas, camera rig, frame ordering
     record/                 /record panel + deterministic mediabunny export
+  ambient/                  the flower by itself, made of the same glass
+    shot.js                 the view, the light and the puffs of air, and why
+    airflow.js              how the air moves through stem and petals
+    createAmbient.js        the scene, one frame at a time
+    mount.js                the /ambient page
   lab/                      The original lab, untouched apart from routes
 ```
 
@@ -119,11 +126,17 @@ The lab looks that up at random spots of the previous frame, which shows as grai
 - **Refraction follows the ray.** Every point looks through the glass in 16 even steps from the least bent color (red) to the most bent (blue), so edges fan out smoothly.
 - **Depth of field is per petal.** Each one blurs by itself, hidden parts included, and they are put back together nearest first, like in a real camera. What is in focus comes from a full-size, anti-aliased picture. Where a petal bends away steeply, the blur next to it reaches across, so no hard line stays behind.
 
+`/ambient` stays on one view, so it can afford a real lens instead: every frame is a sum of pictures from points spread over the lens (12 live, 24 for filming). That is right everywhere, also where a petal folds over itself.
+
 The sky is a soft blue dome with one low sun instead of the lab's photo, whose thin orange horizon left copper streaks on the petals.
 
 ### Time
 
 The Figma motion spec was transcribed keyframe-by-keyframe into `timeline/tracks.js`, including its cubic-bezier easings. Each frame is one pure function of time, so the live loop and the exported video match, and every ambient motion (flutter, breeze, light, camera float) completes whole cycles per loop so exports loop seamlessly.
+
+### The ambient loop
+
+`/ambient` has no keyframes. A few soft puffs of air (`AIR` in `ambient/shot.js`) cross the flower, and every joint of the model answers them like a damped spring: it gives way, drifts back and settles. The puffs take seconds to pass, each petal has its own rhythm, and its tip follows its root, so movement runs through the flower instead of rocking it in step. Everything is a sum of waves that fit into 20 seconds a whole number of times, the camera's slow drift included. So the loop has no seam, and any moment can be drawn by itself.
 
 ### Aspect ratios and export sizes
 
@@ -158,3 +171,4 @@ The labels use **GT Planar Light**, from `public/fonts/GT-Planar-Light-Trial.otf
 | Dark and Light colors; sky and sun | `LOOKS`, `SKY` in `scene/looks.js` |
 | Slider and toggle: size, how milky the container is | `SLIDER`, `TOGGLE` in `timeline/tracks.js` |
 | Live and export quality | `QUALITY` in `scene/config.js` |
+| `/ambient`: view, focus, camera drift, light; how strong and how fast the air is | `SHOT`, `AIR` in `ambient/shot.js` |

@@ -25,6 +25,10 @@ const TILE_STEP = 128
  *   5. Lens      every sheet out of focus blurs by itself, hidden parts included, and
  *                they are put back together nearest first, as in a real camera
  *
+ * That is quick, but where a petal folds over itself, a strong blur can't look behind the fold.
+ * `lens` replaces 4 and 5 by the real thing: that many pictures, each from another point of the
+ * lens, added up. Slower, and right everywhere; it smooths every edge as well.
+ *
  * Every frame is worked out from scratch, so a recording looks exactly like the page.
  */
 export function createGlassRenderer(fullscreen, shared) {
@@ -35,9 +39,10 @@ export function createGlassRenderer(fullscreen, shared) {
   const lit = makeLinearTarget({ count: 2, mipmaps: true })
   const behind = makeLinearTarget({ count: 2, mipmaps: true })
   const flower = makeLinearTarget({ count: 2, depth: true })
+  const throughLens = makeLinearTarget({ count: 2, depth: true, mipmaps: true })
   const looks = makeLinearTarget({ count: 2 })
 
-  const passes = { start: createStart(), gather: createGather(), shade: createShade(), soften: createSoften(), compose: createCompose() }
+  const passes = { start: createStart(), gather: createGather(), shade: createShade(), soften: createSoften(), settle: createSettle(), compose: createCompose() }
   // Uniforms of the same name are one and the same
   for (const [label, material] of Object.entries(passes)) {
     material.name = label
@@ -46,6 +51,7 @@ export function createGlassRenderer(fullscreen, shared) {
   shared.tCover.value = cover.texture
   ;[shared.tShine.value, shared.tPlace.value, shared.tPath.value] = atlas.textures
   ;[shared.tLitDark.value, shared.tLitLight.value] = lit.textures
+  ;[shared.tPaintedDark.value, shared.tPaintedLight.value] = flower.textures
 
   const clearColor = new THREE.Color()
   const tile = shared.uTileSize.value
@@ -74,11 +80,36 @@ export function createGlassRenderer(fullscreen, shared) {
     }
   }
 
+  /** `count` pictures from points spread evenly over the lens, and at the same time over the pixel. */
+  function drawThroughLens(gl, scene, camera, meshes, target, count) {
+    const { textures } = target
+    const fine = meshes.map((mesh) => mesh.geometry)
+    for (const mesh of meshes) mesh.geometry = mesh.userData.lighter
+    for (const texture of textures) texture.generateMipmaps = false
+    gl.setRenderTarget(target)
+    gl.clear()
+    shared.uShare.value = 1 / count
+    for (let i = 0; i < count; i++) {
+      const out = Math.sqrt((i + 0.5) / count)
+      const around = i * Math.PI * (3 - Math.sqrt(5))
+      shared.uLensPoint.value.set(out * Math.cos(around), out * Math.sin(around), ((i * 0.7548777) % 1) - 0.5, ((i * 0.5698403) % 1) - 0.5)
+      gl.clearDepth()
+      for (const kind of ['lensDepth', 'lensView']) {
+        for (const mesh of meshes) mesh.material = mesh.userData.glass[kind]
+        // Once, after the last one
+        if (i === count - 1 && kind === 'lensView') for (const texture of textures) texture.generateMipmaps = true
+        gl.render(scene, camera)
+      }
+    }
+    meshes.forEach((mesh, i) => (mesh.geometry = fine[i]))
+  }
+
   /**
    * @param {number} px plate px per px of the 1024px-tall reference frame
    * @param {number} detail texels along one side of a tile, for a 3:4 frame
+   * @param {number} [lens] pictures through the lens (see above); 0 = the quick blur
    */
-  function render(gl, scene, camera, meshes, { width, height, px, msaa, detail }) {
+  function render(gl, scene, camera, meshes, { width, height, px, msaa, detail, lens = 0 }) {
     gl.getClearColor(clearColor)
     const clearAlpha = gl.getClearAlpha()
     gl.setClearColor(0x000000, 0)
@@ -117,15 +148,26 @@ export function createGlassRenderer(fullscreen, shared) {
     overAtlas(gl, shade, 1, lit, behind)
 
     // 4. Flower
-    if (flower.samples !== msaa) {
-      flower.samples = msaa
+    const samples = lens ? 0 : msaa
+    if (flower.samples !== samples) {
+      flower.samples = samples
       flower.dispose()
     }
     resize(flower, width, height)
+    const blur = shared.uLens.value.x
+    if (lens) shared.uLens.value.x = 0
     drawSheets(gl, scene, camera, meshes, flower, 'depth', 'view')
+    shared.uLens.value.x = blur
+    if (lens) {
+      resize(throughLens, width, height)
+      drawThroughLens(gl, scene, camera, meshes, throughLens, lens)
+      ;[passes.settle.uniforms.tDark.value, passes.settle.uniforms.tLight.value] = throughLens.textures
+      passes.settle.uniforms.uGap.value = 1.8 / Math.sqrt(lens)
+      fullscreen.draw(gl, passes.settle, flower)
+    }
 
     // 5. Lens
-    const soft = shared.uLens.value.x > 0.05
+    const soft = !lens && shared.uLens.value.x > 0.05
     if (soft) {
       // From here on, what `behind` and `lit` held has served its purpose
       shade.uniforms.uWhat.value = COMPLETE
@@ -146,7 +188,7 @@ export function createGlassRenderer(fullscreen, shared) {
   return {
     render,
     dispose() {
-      for (const target of [atlas, cover, ...bounce, seen, lit, behind, flower, looks]) target.dispose()
+      for (const target of [atlas, cover, ...bounce, seen, lit, behind, flower, throughLens, looks]) target.dispose()
       for (const material of Object.values(passes)) material.dispose()
     }
   }
@@ -519,6 +561,54 @@ function createSoften() {
       }
       oDark /= taps;
       oLight /= taps;
+    }
+  `,
+    OUTPUTS
+  )
+}
+
+/**
+ * Joins the pictures from the points of the lens. Where the blur is wide they lie px apart, which
+ * would show as rings: so every pixel spreads out as far as the next picture, and no further.
+ */
+function createSettle() {
+  return pass(
+    { tDark: null, tLight: null, uFrame: vec3(), uGap: 0 },
+    /* glsl */ `
+    uniform sampler2D tDark, tLight; // in the alphas: coverage, blur (px) × coverage
+    uniform vec3 uFrame;
+    uniform float uGap; // from one picture to the next, as a share of the blur
+    const mat2 GOLDEN = mat2(-0.73736887, 0.67549029, -0.67549029, -0.73736887);
+
+    // Px from one picture to the next. Right beside the flower: as in the part next to it
+    float gapAt(vec2 uv, vec4 dark, vec4 light) {
+      vec2 sum = vec2(light.a, dark.a);
+      if (dark.a < 0.3) sum += 0.02 * vec2(textureLod(tLight, uv, 3.0).a, textureLod(tDark, uv, 3.0).a);
+      return uGap * sum.x / max(sum.y, 1e-5);
+    }
+
+    void main() {
+      oDark = textureLod(tDark, vUv, 0.0);
+      oLight = textureLod(tLight, vUv, 0.0);
+      float gap = gapAt(vUv, oDark, oLight);
+      if (gap < 0.3) return;
+      const float TAPS = 18.0;
+      float total = 1.0;
+      vec2 dir = vec2(1.0, 0.0);
+      for (float i = 0.5; i < TAPS; i++) {
+        float away = sqrt(i / TAPS);
+        vec2 at = vUv + dir * away * gap / uFrame.xy;
+        vec4 dark = textureLod(tDark, at, 0.0);
+        vec4 light = textureLod(tLight, at, 0.0);
+        // What is sharper stays where it is
+        float share = exp(-2.0 * away * away) * smoothstep(0.5, 1.0, gapAt(at, dark, light) / (away * gap));
+        oDark += share * dark;
+        oLight += share * light;
+        total += share;
+        dir = GOLDEN * dir;
+      }
+      oDark /= total;
+      oLight /= total;
     }
   `,
     OUTPUTS
