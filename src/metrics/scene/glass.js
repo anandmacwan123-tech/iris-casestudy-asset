@@ -69,9 +69,8 @@ export function createGlassUniforms() {
     uSoft: uniform(12),
     /** how many px of the frame one px of this picture stands for; */
     uStep: uniform(1),
-    /** how far such pictures lie apart, as a share of the blur; and every sheet in its final colors. */
+    /** how far the soft pictures lie apart, as a share of the blur. */
     uApart: uniform(0),
-    tFinished: uniform(null),
     tPaintedDark: uniform(null),
     tPaintedLight: uniform(null),
     /** Distances are stored relative to this one, because half floats are finest around 0. */
@@ -354,8 +353,7 @@ const VIEW = /* glsl */ `
   ${SURFACE}
 
   // A sheet's color, from its own light and what the atlas says it sees
-  void colorOf(int sheet, vec2 at, vec3 shine, vec2 rim, float through, out vec3 dark, out vec3 light) {
-    float lod = 0.0;
+  void colorOf(int sheet, vec2 at, float lod, vec3 shine, vec2 rim, float through, out vec3 dark, out vec3 light) {
     vec4 seen = textureLod(tLitDark, inAtlas(sheet, at, lod, uTileSize), lod);
     for (; lod < 4.0 && seen.a < 0.05; seen = textureLod(tLitDark, inAtlas(sheet, at, lod, uTileSize), lod)) lod++; // a sliver
     dark = shine + uRimDark * rim.x + uTintDark * through * seen.rgb / max(seen.a, 1e-4);
@@ -387,7 +385,7 @@ const VIEW = /* glsl */ `
       }
     }
     if (seenDark.a < 0.02) {
-      colorOf(uSheet, at, s.shine, s.rim, s.through, dark, light);
+      colorOf(uSheet, at, 0.0, s.shine, s.rim, s.through, dark, light);
       return;
     }
     dark = s.shine + uRimDark * s.rim.x + uTintDark * s.through * seenDark.rgb / seenDark.a;
@@ -411,7 +409,7 @@ const VIEW = /* glsl */ `
       if (gap > EASE) continue;
       vec4 shine = textureLod(tShine, there, 0.0) / place.a;
       vec3 otherDark, otherLight;
-      colorOf(j, at, shine.rgb, vec2(shine.a, place.b / place.a), place.g / place.a, otherDark, otherLight);
+      colorOf(j, at, 0.0, shine.rgb, vec2(shine.a, place.b / place.a), place.g / place.a, otherDark, otherLight);
       float share = place.a * (0.5 - 0.5 * smoothstep(0.0, EASE, gap));
       dark = mix(dark, otherDark, share);
       light = mix(light, otherLight, share);
@@ -420,7 +418,7 @@ const VIEW = /* glsl */ `
 
   #ifdef THROUGH_LENS
     in vec3 vSeen;
-    uniform float uShare, uSoft;
+    uniform float uShare, uSoft, uApart;
 
     // How much of something counts as sharp. The rest of it goes into the soft pictures
     float sharpAt(float blur) {
@@ -457,26 +455,6 @@ const VIEW = /* glsl */ `
     }
   #endif
 
-  #ifdef SOFT
-    uniform float uApart;
-    uniform sampler2D tFinished;
-
-    // This point of the finished sheet, as soft as the pictures lie apart: so they join into one instead of
-    // repeating every bright rim. False where the sheet folds over itself, and this side of it is hidden
-    bool finished(vec2 frame, float blur, out vec3 color) {
-      vec2 texel = uWindows[uSheet].zw * uFrame.xy / uTileSize;
-      float spread = max(uApart * blur, uStep);
-      float lod = max(0.0, log2(spread / max(texel.x, texel.y)));
-      vec2 at = inAtlas(uSheet, toTile(uSheet, frame), lod, uTileSize);
-      vec4 place = textureLod(tPlace, at, lod);
-      float steep = fwidth(vTurn.w) / uStep;
-      if (place.a < 0.02 || abs(place.r / place.a + uMiddle - vTurn.w) > 0.02 + steep * (1.0 + spread)) return false;
-      vec4 dark = textureLod(tFinished, at, lod);
-      color = dark.rgb / max(dark.a, 1e-4);
-      return true;
-    }
-  #endif
-
   void main() {
     vec3 dark = vec3(0.0), light = vec3(0.0);
     #ifdef THROUGH_LENS
@@ -490,15 +468,12 @@ const VIEW = /* glsl */ `
       oDark = oLight = vec4(0.0);
       oMore = vec4(0.0, 0.0, uShare * sharp, 0.0);
       if (sharp >= 1.0) return;
-      // The softer it is, the more of its color comes from the finished sheet
-      vec3 ready = vec3(0.0);
-      float much = smoothstep(1.0, 3.0, blur / uSoft);
-      if (much > 0.0 && !finished(frame, blur, ready)) much = 0.0;
-      if (much < 1.0) {
-        colorOfPixel(frame, dark, light);
-        dark = squash(dark);
-      }
-      dark = mix(dark, ready, much);
+      // What shines through may be as soft as the pictures lie apart. Its own light may not: from elsewhere
+      // on the lens one looks around its edges, which is where it glows the most
+      Surface s = surfaceAt();
+      float lod = clamp(log2(max(uApart * blur, uStep) / (leastBlur(uSheet) * uFrame.z)), 0.0, 6.0);
+      colorOf(uSheet, toTile(uSheet, frame), lod, s.shine, s.rim, s.through, dark, light);
+      dark = squash(dark);
       if (nearer) oDark = share * vec4(dark, 1.0);
       else oLight = share * vec4(dark, 1.0);
       oMore.rg = share / blur * vec2(nearer, !nearer);

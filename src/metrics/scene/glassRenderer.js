@@ -16,12 +16,12 @@ const SOFT_SIZE = 3
 const SOFT_MORE = 4
 /** How far apart the pictures through the lens lie, as a share of the blur (÷ √ of how many there are). */
 const APART = 1.8
+/** The soft ones are evened out a little further: their thin bright outlines would show the longest. */
+const SOFT_APART = 2.5
 /** What createShade() makes of a sheet: one more bounce, only what shines through it, and then all of it. */
 const BOUNCED = 0
 const SEEN = 1
 const COMPLETE = 2
-/** All of it as well, squashed (SQUASH): ready for the soft pictures. */
-const FINISHED = 3
 /** Tiles come in steps of this many texels, so that their mipmaps don't mix. */
 const TILE_STEP = 128
 
@@ -127,13 +127,11 @@ export function createGlassRenderer(fullscreen, shared) {
    */
   function drawShallow(gl, scene, camera, meshes, target, count) {
     const { width, height } = target
-    const { shade, even, join } = passes
-    shade.uniforms.uWhat.value = FINISHED
-    shared.tFinished.value = overAtlas(gl, shade, 1, behind, lit).textures[0]
+    const { even, join } = passes
     shared.uSoft.value = SOFT * shared.uFrame.value.z
 
     const many = SOFT_MORE * count
-    shared.uApart.value = even.uniforms.uGap.value = APART / Math.sqrt(many)
+    shared.uApart.value = even.uniforms.uGap.value = SOFT_APART / Math.sqrt(many)
     resize(softPictures, Math.ceil(width / SOFT_SIZE), Math.ceil(height / SOFT_SIZE))
     drawThroughLens(gl, scene, camera, meshes, softPictures, many, 'lightest', 'lensSoft')
     ;[even.uniforms.tNear.value, even.uniforms.tFar.value, even.uniforms.tMore.value] = softPictures.textures
@@ -533,7 +531,6 @@ function createShade() {
     ${OVER_ATLAS}
     ${GLOW}
     ${LOOK_THROUGH}
-    ${SQUASH}
     uniform sampler2D tPath, tDark, tLight;
     uniform vec2 uInputSize;
     uniform float uKeep, uSteps;
@@ -569,7 +566,7 @@ function createShade() {
       }
       if (p.a < 0.004) return;
       vec3 dark, light;
-      if (uWhat >= ${COMPLETE}) {
+      if (uWhat == ${COMPLETE}) {
         dark = texelFetch(tDark, spot(), 0).rgb / cover;
         light = texelFetch(tLight, spot(), 0).rgb / cover;
       } else {
@@ -583,10 +580,6 @@ function createShade() {
         float through = p.g / p.a * (uWhat == ${BOUNCED} ? uKeep : 1.0);
         dark = ownDark + uTintDark * through * dark;
         light = ownLight + uTintLight * through * light;
-      }
-      if (uWhat == ${FINISHED}) {
-        dark = squash(dark);
-        light = squash(light);
       }
       oDark = cover * vec4(dark, 1.0);
       oLight = cover * vec4(light, p.r / p.a);
@@ -744,6 +737,10 @@ function createEven() {
     float shareOf(float away, float next) {
       return exp(-2.0 * away * away) * smoothstep(0.5, 1.0, next / away);
     }
+    // So soft that there is nothing left between the taps
+    float lodFor(float gap) {
+      return max(0.0, log2(1.77 * gap / sqrt(TAPS) * float(textureSize(tNear, 0).x) / uFrame.x));
+    }
 
     void main() {
       oNear = textureLod(tNear, vUv, 0.0);
@@ -755,12 +752,12 @@ function createEven() {
         if (near > 0.3) {
           vec2 at = vUv + dir * away * near / uFrame.xy;
           float share = shareOf(away, gapNear(at) / near);
-          oNear += share * textureLod(tNear, at, 0.0);
+          oNear += share * textureLod(tNear, at, lodFor(near));
           total += share;
         }
         if (far > 0.3) {
           vec2 at = vUv + dir * away * far / uFrame.xy;
-          oFar += shareOf(away, gapFar(at) / far) * farAt(at, 0.0);
+          oFar += shareOf(away, gapFar(at) / far) * farAt(at, lodFor(far));
         }
         dir = GOLDEN * dir;
       }
