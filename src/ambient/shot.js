@@ -49,7 +49,8 @@ const petal = {
  */
 const LOWEST = 150
 const circle = {
-  loop: 20,
+  /** Twice as long as the other one: the whole flower turns, so it has to go slowly (9° per second). */
+  loop: 40,
   target: [0.44, 1.18, 1.33],
   fov: 27.8,
   aspect: 16 / 9,
@@ -65,7 +66,8 @@ const circle = {
   focusOn: [0.46, 0.92, 1.3],
   /** The light goes around with the camera, so the petals glow from behind on every side. (`from`: for a camera at 0°) */
   sun: { from: [-0.528, 0.391, -0.754], sway: 13, withCamera: true },
-  lens: { live: 16, film: 192 }
+  /** Those at full size. For whatever is soft, there are four times as many small ones. */
+  lens: { live: 12, film: 64 }
 }
 
 export const SHOTS = { petal, circle }

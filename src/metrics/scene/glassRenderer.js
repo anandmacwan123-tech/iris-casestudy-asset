@@ -9,12 +9,19 @@ const COARSE = 4
 const BOUNCES = 5
 /** With a very shallow depth of field: from how many points of the lens every sheet is looked through. */
 const POINTS = 12
-/** And what is blurred less than this (px) works out its color anew in every picture through the lens. */
-const ANEW = 6
+/** Around this much blur (px of the reference frame), the sharp pictures then go over into the soft ones. */
+const SOFT = 12
+/** Those are so many times smaller, and there are so many times more of them. */
+const SOFT_SIZE = 3
+const SOFT_MORE = 4
+/** How far apart the pictures through the lens lie, as a share of the blur (÷ √ of how many there are). */
+const APART = 1.8
 /** What createShade() makes of a sheet: one more bounce, only what shines through it, and then all of it. */
 const BOUNCED = 0
 const SEEN = 1
 const COMPLETE = 2
+/** All of it as well, squashed (SQUASH): ready for the soft pictures. */
+const FINISHED = 3
 /** Tiles come in steps of this many texels, so that their mipmaps don't mix. */
 const TILE_STEP = 128
 
@@ -31,7 +38,8 @@ const TILE_STEP = 128
  *
  * That is quick, but where a petal folds over itself, a strong blur can't look behind the fold.
  * `lens` replaces 4 and 5 by the real thing: that many pictures, each from another point of the
- * lens, added up. Slower, and right everywhere; it smooths every edge as well.
+ * lens, added up. Slower, and right everywhere; it smooths every edge as well. A very shallow depth
+ * of field would take hundreds of them, so there they are made in two sizes (drawShallow).
  *
  * Every frame is worked out from scratch, so a recording looks exactly like the page.
  */
@@ -44,9 +52,11 @@ export function createGlassRenderer(fullscreen, shared) {
   const behind = makeLinearTarget({ count: 2, mipmaps: true })
   const flower = makeLinearTarget({ count: 2, depth: true })
   const throughLens = makeLinearTarget({ count: 2, depth: true, mipmaps: true })
+  const softPictures = makeLinearTarget({ count: 3, depth: true, mipmaps: true })
+  const evened = makeLinearTarget({ count: 2 })
   const looks = makeLinearTarget({ count: 2 })
 
-  const passes = { start: createStart(), gather: createGather(), shade: createShade(), soften: createSoften(), settle: createSettle(), compose: createCompose() }
+  const passes = { start: createStart(), gather: createGather(), shade: createShade(), soften: createSoften(), settle: createSettle(), even: createEven(), join: createJoin(), compose: createCompose() }
   // Uniforms of the same name are one and the same
   for (const [label, material] of Object.entries(passes)) {
     material.name = label
@@ -85,36 +95,65 @@ export function createGlassRenderer(fullscreen, shared) {
   }
 
   /** `count` pictures from points spread evenly over the lens, and at the same time over the pixel. */
-  function drawThroughLens(gl, scene, camera, meshes, target, count, shallow) {
+  function drawThroughLens(gl, scene, camera, meshes, target, count, geometry, view) {
     const { textures } = target
     const fine = meshes.map((mesh) => mesh.geometry)
-    for (const mesh of meshes) mesh.geometry = mesh.userData.lighter
+    for (const mesh of meshes) mesh.geometry = mesh.userData[geometry]
     for (const texture of textures) texture.generateMipmaps = false
     gl.setRenderTarget(target)
     gl.clear()
+    const step = (shared.uStep.value = shared.uFrame.value.x / target.width)
     shared.uShare.value = 1 / count
-    shared.uAnew.value = shallow ? ANEW : 0
     for (let i = 0; i < count; i++) {
       const out = Math.sqrt((i + 0.5) / count)
       const around = i * Math.PI * (3 - Math.sqrt(5))
-      shared.uLensPoint.value.set(out * Math.cos(around), out * Math.sin(around), ((i * 0.7548777) % 1) - 0.5, ((i * 0.5698403) % 1) - 0.5)
+      shared.uLensPoint.value.set(out * Math.cos(around), out * Math.sin(around), (((i * 0.7548777) % 1) - 0.5) * step, (((i * 0.5698403) % 1) - 0.5) * step)
       gl.clearDepth()
-      for (const kind of ['lensDepth', 'lensView']) {
+      for (const kind of ['lensDepth', view]) {
         for (const mesh of meshes) mesh.material = mesh.userData.glass[kind]
         // Once, after the last one
-        if (i === count - 1 && kind === 'lensView') for (const texture of textures) texture.generateMipmaps = true
+        if (i === count - 1 && kind === view) for (const texture of textures) texture.generateMipmaps = true
         gl.render(scene, camera)
       }
     }
+    shared.uStep.value = 1
     meshes.forEach((mesh, i) => (mesh.geometry = fine[i]))
+  }
+
+  /**
+   * The same for a very shallow depth of field, where most of the frame is soft and some of it crisp. What is
+   * soft takes many pictures, or its outlines show one by one; but they can be small. What is crisp takes full
+   * size, but only a few. So each gets pictures of its own, and `join` lets them go over into each other.
+   */
+  function drawShallow(gl, scene, camera, meshes, target, count) {
+    const { width, height } = target
+    const { shade, even, join } = passes
+    shade.uniforms.uWhat.value = FINISHED
+    shared.tFinished.value = overAtlas(gl, shade, 1, behind, lit).textures[0]
+    shared.uSoft.value = SOFT * shared.uFrame.value.z
+
+    const many = SOFT_MORE * count
+    shared.uApart.value = even.uniforms.uGap.value = APART / Math.sqrt(many)
+    resize(softPictures, Math.ceil(width / SOFT_SIZE), Math.ceil(height / SOFT_SIZE))
+    drawThroughLens(gl, scene, camera, meshes, softPictures, many, 'lightest', 'lensSoft')
+    ;[even.uniforms.tNear.value, even.uniforms.tFar.value, even.uniforms.tMore.value] = softPictures.textures
+    resize(evened, softPictures.width, softPictures.height)
+    fullscreen.draw(gl, even, evened)
+
+    join.uniforms.uGap.value = APART / Math.sqrt(count)
+    resize(throughLens, width, height)
+    drawThroughLens(gl, scene, camera, meshes, throughLens, count, 'lighter', 'lensSharp')
+    ;[join.uniforms.tNear.value, join.uniforms.tFar.value] = evened.textures
+    ;[join.uniforms.tSharp.value, join.uniforms.tMore.value] = throughLens.textures
+    fullscreen.draw(gl, join, target)
   }
 
   /**
    * @param {number} px plate px per px of the 1024px-tall reference frame
    * @param {number} detail texels along one side of a tile, for a 3:4 frame
    * @param {number} [lens] pictures through the lens (see above); 0 = the quick blur
-   * @param {boolean} [shallow] with `lens`, for a very shallow depth of field: then whatever shines through
-   *   a petal or is mirrored in it blurs as well, by how much nearer or further away it is than the petal
+   * @param {boolean} [shallow] with `lens`, for a very shallow depth of field, in the Dark look only: then whatever
+   *   shines through a petal or is mirrored in it blurs as well, by how much nearer or further away it is than the petal
    */
   function render(gl, scene, camera, meshes, { width, height, px, msaa, detail, lens = 0, shallow = false }) {
     gl.getClearColor(clearColor)
@@ -163,17 +202,20 @@ export function createGlassRenderer(fullscreen, shared) {
       flower.dispose()
     }
     resize(flower, width, height)
-    const blur = shared.uLens.value.x
-    if (lens) shared.uLens.value.x = 0
-    drawSheets(gl, scene, camera, meshes, flower, 'depth', 'view')
-    shared.uLens.value.x = blur
-    if (lens) {
-      resize(throughLens, width, height)
-      drawThroughLens(gl, scene, camera, meshes, throughLens, lens, shallow)
-      ;[passes.settle.uniforms.tDark.value, passes.settle.uniforms.tLight.value] = throughLens.textures
-      passes.settle.uniforms.uGap.value = 1.8 / Math.sqrt(lens)
-      passes.settle.uniforms.uCoarse.value = shallow ? 1 : 0
-      fullscreen.draw(gl, passes.settle, flower)
+    if (lens && shallow) {
+      drawShallow(gl, scene, camera, meshes, flower, lens)
+    } else {
+      const blur = shared.uLens.value.x
+      if (lens) shared.uLens.value.x = 0
+      drawSheets(gl, scene, camera, meshes, flower, 'depth', 'view')
+      shared.uLens.value.x = blur
+      if (lens) {
+        resize(throughLens, width, height)
+        drawThroughLens(gl, scene, camera, meshes, throughLens, lens, 'lighter', 'lensView')
+        ;[passes.settle.uniforms.tDark.value, passes.settle.uniforms.tLight.value] = throughLens.textures
+        passes.settle.uniforms.uGap.value = APART / Math.sqrt(lens)
+        fullscreen.draw(gl, passes.settle, flower)
+      }
     }
 
     // 5. Lens
@@ -198,7 +240,7 @@ export function createGlassRenderer(fullscreen, shared) {
   return {
     render,
     dispose() {
-      for (const target of [atlas, cover, ...bounce, seen, lit, behind, flower, throughLens, looks]) target.dispose()
+      for (const target of [atlas, cover, ...bounce, seen, lit, behind, flower, throughLens, softPictures, evened, looks]) target.dispose()
       for (const material of Object.values(passes)) material.dispose()
     }
   }
@@ -491,6 +533,7 @@ function createShade() {
     ${OVER_ATLAS}
     ${GLOW}
     ${LOOK_THROUGH}
+    ${SQUASH}
     uniform sampler2D tPath, tDark, tLight;
     uniform vec2 uInputSize;
     uniform float uKeep, uSteps;
@@ -526,7 +569,7 @@ function createShade() {
       }
       if (p.a < 0.004) return;
       vec3 dark, light;
-      if (uWhat == ${COMPLETE}) {
+      if (uWhat >= ${COMPLETE}) {
         dark = texelFetch(tDark, spot(), 0).rgb / cover;
         light = texelFetch(tLight, spot(), 0).rgb / cover;
       } else {
@@ -540,6 +583,10 @@ function createShade() {
         float through = p.g / p.a * (uWhat == ${BOUNCED} ? uKeep : 1.0);
         dark = ownDark + uTintDark * through * dark;
         light = ownLight + uTintLight * through * light;
+      }
+      if (uWhat == ${FINISHED}) {
+        dark = squash(dark);
+        light = squash(light);
       }
       oDark = cover * vec4(dark, 1.0);
       oLight = cover * vec4(light, p.r / p.a);
@@ -616,11 +663,11 @@ function createSoften() {
  */
 function createSettle() {
   return pass(
-    { tDark: null, tLight: null, uFrame: vec3(), uGap: 0, uCoarse: 0 },
+    { tDark: null, tLight: null, uFrame: vec3(), uGap: 0 },
     /* glsl */ `
     uniform sampler2D tDark, tLight; // in the alphas: coverage, blur (px) × coverage
     uniform vec3 uFrame;
-    uniform float uGap, uCoarse; // from one picture to the next, as a share of the blur
+    uniform float uGap; // from one picture to the next, as a share of the blur
     const mat2 GOLDEN = mat2(-0.73736887, 0.67549029, -0.67549029, -0.73736887);
 
     // Px from one picture to the next. Right beside the flower: as in the part next to it
@@ -637,24 +684,14 @@ function createSettle() {
       if (gap < 0.3) return;
       const float TAPS = 18.0;
       float total = 1.0;
-      // As coarse as they lie apart
-      float lod = uCoarse * clamp(log2(gap * 1.77 / sqrt(TAPS)), 0.0, 5.0);
-      if (lod > 0.0) {
-        vec4 dark = textureLod(tDark, vUv, lod), light = textureLod(tLight, vUv, lod);
-        float even = smoothstep(0.7, 0.95, gapAt(vUv, dark, light) / gap);
-        oDark = mix(oDark, dark, even);
-        oLight = mix(oLight, light, even);
-      }
       vec2 dir = vec2(1.0, 0.0);
       for (float i = 0.5; i < TAPS; i++) {
         float away = sqrt(i / TAPS);
         vec2 at = vUv + dir * away * gap / uFrame.xy;
-        vec4 dark = textureLod(tDark, at, lod);
-        vec4 light = textureLod(tLight, at, lod);
+        vec4 dark = textureLod(tDark, at, 0.0);
+        vec4 light = textureLod(tLight, at, 0.0);
         // What is sharper stays where it is
-        float next = gapAt(at, dark, light) / gap;
-        float share = exp(-2.0 * away * away) * smoothstep(0.5, 1.0, next / away);
-        if (lod > 0.0) share *= smoothstep(0.6, 0.9, next);
+        float share = exp(-2.0 * away * away) * smoothstep(0.5, 1.0, gapAt(at, dark, light) / (away * gap));
         oDark += share * dark;
         oLight += share * light;
         total += share;
@@ -662,6 +699,146 @@ function createSettle() {
       }
       oDark /= total;
       oLight /= total;
+    }
+  `,
+    OUTPUTS
+  )
+}
+
+/**
+ * Evens out the soft pictures (drawShallow): what is nearer than the focus and what is further away, each by
+ * itself and as far as the pictures lie apart. The second one comes without holes, as if nothing was in front of it.
+ */
+function createEven() {
+  return pass(
+    { tNear: null, tFar: null, tMore: null, uDark: vec3(), uDarkTop: vec3(), uFrame: vec3(), uGap: 0 },
+    /* glsl */ `
+    ${SQUASH}
+    uniform sampler2D tNear, tFar; // color × coverage, coverage
+    uniform sampler2D tMore; // coverage of both ÷ blur (px), coverage of what is sharp
+    uniform vec3 uDark, uDarkTop, uFrame;
+    uniform float uGap; // from one picture to the next, as a share of the blur
+    const mat2 GOLDEN = mat2(-0.73736887, 0.67549029, -0.67549029, -0.73736887);
+    const float TAPS = 18.0;
+
+    // Px from one picture to the next. Right beside a petal: as in the part next to it
+    float gapNear(vec2 uv) {
+      vec2 sum = vec2(textureLod(tNear, uv, 0.0).a, textureLod(tMore, uv, 0.0).r);
+      if (sum.x < 0.3) sum += 0.02 * vec2(textureLod(tNear, uv, 2.0).a, textureLod(tMore, uv, 2.0).r);
+      return uGap * sum.x / max(sum.y, 1e-6);
+    }
+    float gapFar(vec2 uv) {
+      vec2 sum = vec2(textureLod(tFar, uv, 0.0).a, textureLod(tMore, uv, 0.0).g);
+      if (sum.x < 0.3) sum += 0.02 * vec2(textureLod(tFar, uv, 2.0).a, textureLod(tMore, uv, 2.0).g);
+      return uGap * sum.x / max(sum.y, 1e-6);
+    }
+
+    // Everything further away than the focus, down to the ground
+    vec4 farAt(vec2 uv, float lod) {
+      vec4 far = textureLod(tFar, uv, lod);
+      float ground = max(1.0 - far.a - textureLod(tNear, uv, lod).a - textureLod(tMore, uv, lod).b, 0.0);
+      return far + ground * vec4(squash(mix(uDark, uDarkTop, uv.y)), 1.0);
+    }
+
+    // How much of its neighbour a pixel takes: what is sharper stays where it is
+    float shareOf(float away, float next) {
+      return exp(-2.0 * away * away) * smoothstep(0.5, 1.0, next / away);
+    }
+
+    void main() {
+      oNear = textureLod(tNear, vUv, 0.0);
+      oFar = farAt(vUv, 0.0);
+      float near = gapNear(vUv), far = gapFar(vUv), total = 1.0;
+      vec2 dir = vec2(1.0, 0.0);
+      for (float i = 0.5; i < TAPS; i++) {
+        float away = sqrt(i / TAPS);
+        if (near > 0.3) {
+          vec2 at = vUv + dir * away * near / uFrame.xy;
+          float share = shareOf(away, gapNear(at) / near);
+          oNear += share * textureLod(tNear, at, 0.0);
+          total += share;
+        }
+        if (far > 0.3) {
+          vec2 at = vUv + dir * away * far / uFrame.xy;
+          oFar += shareOf(away, gapFar(at) / far) * farAt(at, 0.0);
+        }
+        dir = GOLDEN * dir;
+      }
+      oNear /= total;
+      // Behind something, as right next to it
+      oFar += 0.002 * farAt(vUv, 2.0) + 1e-5 * farAt(vUv, 4.0) + 1e-7 * vec4(squash(mix(uDark, uDarkTop, vUv.y)), 1.0);
+      oFar /= oFar.a;
+    }
+  `,
+    ['oNear', 'oFar']
+  )
+}
+
+/** Puts them together with the pictures of what is nearly in focus (drawShallow). */
+function createJoin() {
+  return pass(
+    { tNear: null, tFar: null, tSharp: null, tMore: null, uFrame: vec3(), uGap: 0 },
+    /* glsl */ `
+    uniform sampler2D tNear, tFar;
+    uniform sampler2D tSharp; // color × coverage, coverage
+    uniform sampler2D tMore; // its blur (px) × coverage, and in how many of the pictures something nearer hides it
+    uniform vec3 uFrame;
+    uniform float uGap; // from one picture to the next, as a share of the blur
+    const mat2 GOLDEN = mat2(-0.73736887, 0.67549029, -0.67549029, -0.73736887);
+
+    // Enlarges smoothly, and no softer than it is (Catmull-Rom)
+    vec4 enlarged(sampler2D map) {
+      vec2 size = vec2(textureSize(map, 0));
+      vec2 at = vUv * size, middle = floor(at - 0.5) + 0.5, f = at - middle;
+      vec2 a = f * (f * (1.0 - 0.5 * f) - 0.5), d = f * f * (0.5 * f - 0.5);
+      vec2 c = f * (f * (2.0 - 1.5 * f) + 0.5), bc = 1.0 - a - d;
+      vec2 before = (middle - 1.0) / size, between = (middle + c / bc) / size, after = (middle + 2.0) / size;
+      return (texture(map, vec2(before.x, before.y)) * a.x + texture(map, vec2(between.x, before.y)) * bc.x + texture(map, vec2(after.x, before.y)) * d.x) * a.y
+        + (texture(map, vec2(before.x, between.y)) * a.x + texture(map, vec2(between.x, between.y)) * bc.x + texture(map, vec2(after.x, between.y)) * d.x) * bc.y
+        + (texture(map, vec2(before.x, after.y)) * a.x + texture(map, vec2(between.x, after.y)) * bc.x + texture(map, vec2(after.x, after.y)) * d.x) * d.y;
+    }
+
+    // Px from one picture to the next. Right beside what is sharp: as in the part next to it
+    float gapAt(vec2 uv, vec4 sharp, vec4 more) {
+      vec2 sum = vec2(more.r, sharp.a);
+      if (sharp.a < 0.3) sum += 0.02 * vec2(textureLod(tMore, uv, 2.0).r, textureLod(tSharp, uv, 2.0).a);
+      return uGap * sum.x / max(sum.y, 1e-5);
+    }
+
+    void main() {
+      vec4 near = enlarged(tNear);
+      vec3 far = enlarged(tFar).rgb;
+      vec4 sharp = textureLod(tSharp, vUv, 0.0);
+      vec4 more = textureLod(tMore, vUv, 0.0);
+      float open = 1.0 - more.g;
+      float gap = gapAt(vUv, sharp, more);
+      if (gap > 0.3) {
+        const float TAPS = 12.0;
+        float total = 1.0;
+        vec2 dir = vec2(1.0, 0.0);
+        for (float i = 0.5; i < TAPS; i++) {
+          float away = sqrt(i / TAPS);
+          vec2 at = vUv + dir * away * gap / uFrame.xy;
+          vec4 sharpThere = textureLod(tSharp, at, 0.0), moreThere = textureLod(tMore, at, 0.0);
+          // What is sharper stays where it is
+          float share = exp(-2.0 * away * away) * smoothstep(0.5, 1.0, gapAt(at, sharpThere, moreThere) / (away * gap));
+          sharp += share * sharpThere;
+          open += share * (1.0 - moreThere.g);
+          total += share;
+          dir = GOLDEN * dir;
+        }
+        sharp /= total;
+        open /= total;
+      }
+      near = max(near, 0.0);
+      vec3 rest = sharp.rgb + max(open - sharp.a, 0.0) * far;
+      // The soft pictures know better how much of this is hidden, because there are more of them. Where they
+      // disagree, the surroundings fill in: so nothing crisp gets stronger or weaker
+      vec4 around = textureLod(tSharp, vUv, 3.0);
+      float openAround = 1.0 - textureLod(tMore, vUv, 3.0).g;
+      around.rgb += max(openAround - around.a, 0.0) * far + 0.01 * near.rgb / max(near.a, 0.004);
+      oDark = vec4(max(near.rgb + rest + (1.0 - near.a - open) * around.rgb / (openAround + 0.01), 0.0), 1.0);
+      oLight = oDark;
     }
   `,
     OUTPUTS

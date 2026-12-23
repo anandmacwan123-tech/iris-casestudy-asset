@@ -16,7 +16,7 @@ function lengthenStem(source, by) {
 
 /**
  * Turns the parts of the loaded model into smooth sheets of glass, and returns them.
- * `throughLens`: they also get a lighter version, for drawing them many times per frame (glassRenderer.js).
+ * `throughLens`: they also get two lighter versions, for drawing them many times per frame (glassRenderer.js).
  */
 export function makeGlassFlower(scene, uniforms, { throughLens = false } = {}) {
   const meshes = []
@@ -32,7 +32,10 @@ export function makeGlassFlower(scene, uniforms, { throughLens = false } = {}) {
       // Round the low-poly outlines for the close-ups
       const levels = MODEL.smoothing[/Petal/.test(mesh.name) ? 'petals' : 'rest']
       mesh.geometry = smoothSkinnedGeometry(mesh.userData.cage, levels)
-      if (throughLens) mesh.userData.lighter = smoothSkinnedGeometry(mesh.userData.cage, levels - 1)
+      if (throughLens) {
+        mesh.userData.lighter = smoothSkinnedGeometry(mesh.userData.cage, levels - 1)
+        mesh.userData.lightest = smoothSkinnedGeometry(mesh.userData.cage, levels - 2)
+      }
     }
     mesh.userData.glass = createSheetMaterials(index, uniforms, MODEL.tuck[mesh.name])
     mesh.material = mesh.userData.glass.view

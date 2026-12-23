@@ -65,8 +65,13 @@ export function createGlassUniforms() {
     /** Through the lens (see createSheetMaterials): from which point of it, the shift within a pixel, and the share of this picture. */
     uLensPoint: uniform(new THREE.Vector4()),
     uShare: uniform(1),
-    /** What is blurred less than this (px) works out its color anew in every one of these pictures. */
-    uAnew: uniform(0),
+    /** With a very shallow depth of field (glassRenderer.js): around this much blur (px), sharp goes over into soft; */
+    uSoft: uniform(12),
+    /** how many px of the frame one px of this picture stands for; */
+    uStep: uniform(1),
+    /** how far such pictures lie apart, as a share of the blur; and every sheet in its final colors. */
+    uApart: uniform(0),
+    tFinished: uniform(null),
     tPaintedDark: uniform(null),
     tPaintedLight: uniform(null),
     /** Distances are stored relative to this one, because half floats are finest around 0. */
@@ -234,6 +239,7 @@ const SURFACE = /* glsl */ `
   uniform vec2 uBody;
   uniform vec3 uBelow, uAbove, uHaze, uSun, uGlow, uCore;
   uniform vec2 uHazeShape, uSunFocus;
+  uniform float uStep;
 
   struct Surface {
     vec3 normal, toEye;
@@ -255,8 +261,8 @@ const SURFACE = /* glsl */ `
     n = s.normal = normalize(n - v * min(dot(n, v), 0.0)); // at the very edge it may face away: turn it back
     // How much of it faces us, averaged over a pixel: a tight fold turns away within one,
     // and what drops off steeply is edge-on and thinner than one
-    float fold = 0.5 * min(length(fwidth(normalize(vTurn.xyz))), 1.0);
-    float drop = 4.0 * fwidth(vTurn.w);
+    float fold = 0.5 * min(length(fwidth(normalize(vTurn.xyz))) / uStep, 1.0);
+    float drop = 4.0 * fwidth(vTurn.w) / uStep;
     float facing = min(length(vec3(dot(n, v), fold, drop)), 1.0);
 
     // Fresnel for rough glass (three's own approximation)
@@ -335,6 +341,9 @@ const DEPTH = /* glsl */ `
 const VIEW = /* glsl */ `
   layout(location = 0) out highp vec4 oDark;  // color, share in focus
   layout(location = 1) out highp vec4 oLight; // color, distance
+  #ifdef SOFT
+    layout(location = 2) out highp vec4 oMore;
+  #endif
   uniform int uSheet;
   uniform float uMiddle;
   uniform vec3 uTintDark, uTintLight, uRimDark, uRimLight;
@@ -358,7 +367,7 @@ const VIEW = /* glsl */ `
   // fold count: so the fold has a clean edge, no matter how much finer this picture is than the atlas
   void colorHere(vec2 at, Surface s, out vec3 dark, out vec3 light) {
     vec2 spot = at * uTileSize - 0.5;
-    vec2 slope = vec2(dFdx(vTurn.w), dFdy(vTurn.w)) * uWindows[uSheet].zw * uFrame.xy / uTileSize;
+    vec2 slope = vec2(dFdx(vTurn.w), dFdy(vTurn.w)) / uStep * uWindows[uSheet].zw * uFrame.xy / uTileSize;
     float same = 0.004 + 0.5 * (abs(slope.x) + abs(slope.y));
     ivec2 corner = ivec2(uSheet % TILES.x, uSheet / TILES.x) * ivec2(uTileSize);
     vec4 seenDark = vec4(0.0), seenLight = vec4(0.0);
@@ -385,9 +394,39 @@ const VIEW = /* glsl */ `
     light = s.shine + uRimLight * s.rim.y + uTintLight * s.through * seenLight.rgb / seenDark.a;
   }
 
+  // The same, worked out for this very pixel
+  void colorOfPixel(vec2 frame, out vec3 dark, out vec3 light) {
+    Surface s = surfaceAt();
+    colorHere(toTile(uSheet, frame), s, dark, light);
+
+    // Two sheets that pass through each other ease from one into the other
+    const float EASE = ${glsl(EASE)};
+    for (int j = 0; j < SHEETS; j++) {
+      vec2 at = toTile(j, frame);
+      if (j == uSheet || !inTile(at)) continue;
+      vec2 there = inAtlas(j, at, 0.0, uTileSize);
+      vec4 place = textureLod(tPlace, there, 0.0);
+      if (place.a < 0.1) continue;
+      float gap = abs(place.r / place.a + uMiddle - vToEye.z);
+      if (gap > EASE) continue;
+      vec4 shine = textureLod(tShine, there, 0.0) / place.a;
+      vec3 otherDark, otherLight;
+      colorOf(j, at, shine.rgb, vec2(shine.a, place.b / place.a), place.g / place.a, otherDark, otherLight);
+      float share = place.a * (0.5 - 0.5 * smoothstep(0.0, EASE, gap));
+      dark = mix(dark, otherDark, share);
+      light = mix(light, otherLight, share);
+    }
+  }
+
   #ifdef THROUGH_LENS
     in vec3 vSeen;
-    uniform float uShare, uAnew;
+    uniform float uShare, uSoft;
+
+    // How much of something counts as sharp. The rest of it goes into the soft pictures
+    float sharpAt(float blur) {
+      return 1.0 - smoothstep(0.6, 1.4, blur / uSoft);
+    }
+
     uniform sampler2D tPaintedDark, tPaintedLight; // the picture from the middle of the lens
 
     // This very point of the sheet in that picture; false if something was in front of it
@@ -418,17 +457,70 @@ const VIEW = /* glsl */ `
     }
   #endif
 
+  #ifdef SOFT
+    uniform float uApart;
+    uniform sampler2D tFinished;
+
+    // This point of the finished sheet, as soft as the pictures lie apart: so they join into one instead of
+    // repeating every bright rim. False where the sheet folds over itself, and this side of it is hidden
+    bool finished(vec2 frame, float blur, out vec3 color) {
+      vec2 texel = uWindows[uSheet].zw * uFrame.xy / uTileSize;
+      float spread = max(uApart * blur, uStep);
+      float lod = max(0.0, log2(spread / max(texel.x, texel.y)));
+      vec2 at = inAtlas(uSheet, toTile(uSheet, frame), lod, uTileSize);
+      vec4 place = textureLod(tPlace, at, lod);
+      float steep = fwidth(vTurn.w) / uStep;
+      if (place.a < 0.02 || abs(place.r / place.a + uMiddle - vTurn.w) > 0.02 + steep * (1.0 + spread)) return false;
+      vec4 dark = textureLod(tFinished, at, lod);
+      color = dark.rgb / max(dark.a, 1e-4);
+      return true;
+    }
+  #endif
+
   void main() {
+    vec3 dark = vec3(0.0), light = vec3(0.0);
     #ifdef THROUGH_LENS
-      // Color and coverage, color and blur (px)
       float blur = blurAt(vToEye.z) * uFrame.z;
       vec2 frame = 0.5 + 0.5 * vSeen.xy / vSeen.z;
-      // In focus, all pictures would repeat the same few pixels of that one, jagged lines and all
-      if (blur >= uAnew && painted(frame)) {
+      bool nearer = uLens.y * vToEye.z < 1.0; // than what is in focus
+    #endif
+    #if defined(SOFT)
+      // What is nearer, what is further away: color and coverage. Coverage ÷ blur (px) of both, coverage of what is sharp
+      float sharp = sharpAt(blur), share = uShare * (1.0 - sharp);
+      oDark = oLight = vec4(0.0);
+      oMore = vec4(0.0, 0.0, uShare * sharp, 0.0);
+      if (sharp >= 1.0) return;
+      // The softer it is, the more of its color comes from the finished sheet
+      vec3 ready = vec3(0.0);
+      float much = smoothstep(1.0, 3.0, blur / uSoft);
+      if (much > 0.0 && !finished(frame, blur, ready)) much = 0.0;
+      if (much < 1.0) {
+        colorOfPixel(frame, dark, light);
+        dark = squash(dark);
+      }
+      dark = mix(dark, ready, much);
+      if (nearer) oDark = share * vec4(dark, 1.0);
+      else oLight = share * vec4(dark, 1.0);
+      oMore.rg = share / blur * vec2(nearer, !nearer);
+    #elif defined(SHARP)
+      // Color and coverage of what is sharp. Its blur (px), and how much of it is hidden by what is nearer
+      float sharp = sharpAt(blur), share = uShare * sharp;
+      if (sharp <= 0.0 && !nearer) discard;
+      oDark = vec4(0.0);
+      oLight = vec4(share * blur, nearer ? uShare - share : 0.0, 0.0, 0.0);
+      if (sharp <= 0.0) return;
+      colorOfPixel(frame, dark, light);
+      oDark = share * vec4(squash(dark), 1.0);
+    #elif defined(THROUGH_LENS)
+      // Color and coverage, color and blur (px)
+      if (painted(frame)) {
         oDark *= uShare;
         oLight = uShare * vec4(oLight.rgb, blur);
         return;
       }
+      colorOfPixel(frame, dark, light);
+      oDark = uShare * vec4(squash(dark), 1.0);
+      oLight = uShare * vec4(squash(light), blur);
     #else
       // What is out of focus comes from the atlas instead. So does glass that drops off so steeply that
       // the blur next to it reaches across: from one px to the next, it grows by more than that px
@@ -436,33 +528,7 @@ const VIEW = /* glsl */ `
       float sharp = sharpness(uSheet, blurAt(vToEye.z)) * (1.0 - smoothstep(0.5, 1.0, growth));
       oDark = oLight = vec4(0.0);
       if (sharp <= 0.0) return;
-      vec2 frame = gl_FragCoord.xy / uFrame.xy;
-    #endif
-    Surface s = surfaceAt();
-    vec3 dark, light;
-    colorHere(toTile(uSheet, frame), s, dark, light);
-
-    // Two sheets that pass through each other ease from one into the other
-    const float EASE = ${glsl(EASE)};
-    for (int j = 0; j < SHEETS; j++) {
-      vec2 at = toTile(j, frame);
-      if (j == uSheet || !inTile(at)) continue;
-      vec2 there = inAtlas(j, at, 0.0, uTileSize);
-      vec4 place = textureLod(tPlace, there, 0.0);
-      if (place.a < 0.1) continue;
-      float gap = abs(place.r / place.a + uMiddle - vToEye.z);
-      if (gap > EASE) continue;
-      vec4 shine = textureLod(tShine, there, 0.0) / place.a;
-      vec3 otherDark, otherLight;
-      colorOf(j, at, shine.rgb, vec2(shine.a, place.b / place.a), place.g / place.a, otherDark, otherLight);
-      float share = place.a * (0.5 - 0.5 * smoothstep(0.0, EASE, gap));
-      dark = mix(dark, otherDark, share);
-      light = mix(light, otherLight, share);
-    }
-    #ifdef THROUGH_LENS
-      oDark = uShare * vec4(squash(dark), 1.0);
-      oLight = uShare * vec4(squash(light), blur);
-    #else
+      colorOfPixel(gl_FragCoord.xy / uFrame.xy, dark, light);
       oDark = sharp * vec4(squash(dark), 1.0);
       oLight = sharp * vec4(squash(light), vToEye.z - uMiddle);
     #endif
@@ -476,6 +542,7 @@ const VIEW = /* glsl */ `
  *   depth  comes before the view, so that only what is visible gets worked out
  *   view   the sheet as the camera sees it, at full size
  *   lensDepth, lensView   the same from another point of the lens, added to the pictures before
+ *   lensSharp, lensSoft   only what is nearly in focus of it, and only the rest
  * `tuck` moves it a touch further away, so that it doesn't poke through its neighbours.
  */
 export function createSheetMaterials(sheet, shared, tuck = 0) {
@@ -493,17 +560,15 @@ export function createSheetMaterials(sheet, shared, tuck = 0) {
       polygonOffsetFactor: 0.25,
       ...options
     })
+  const added = { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor }
   return {
     tile: make(TILE, { defines: { IN_ATLAS: 1 } }),
     mask: make(MASK, { defines: { IN_ATLAS: 1 }, depthTest: false }),
     depth: make(DEPTH, { colorWrite: false }),
     view: make(VIEW),
     lensDepth: make(DEPTH, { defines: { THROUGH_LENS: 1 }, colorWrite: false }),
-    lensView: make(VIEW, {
-      defines: { THROUGH_LENS: 1 },
-      blending: THREE.CustomBlending,
-      blendSrc: THREE.OneFactor,
-      blendDst: THREE.OneFactor
-    })
+    lensView: make(VIEW, { defines: { THROUGH_LENS: 1 }, ...added }),
+    lensSharp: make(VIEW, { defines: { THROUGH_LENS: 1, SHARP: 1 }, ...added }),
+    lensSoft: make(VIEW, { defines: { THROUGH_LENS: 1, SOFT: 1 }, ...added })
   }
 }
