@@ -65,6 +65,8 @@ export function createGlassUniforms() {
     /** Through the lens (see createSheetMaterials): from which point of it, the shift within a pixel, and the share of this picture. */
     uLensPoint: uniform(new THREE.Vector4()),
     uShare: uniform(1),
+    /** What is blurred less than this (px) works out its color anew in every one of these pictures. */
+    uAnew: uniform(0),
     tPaintedDark: uniform(null),
     tPaintedLight: uniform(null),
     /** Distances are stored relative to this one, because half floats are finest around 0. */
@@ -385,7 +387,7 @@ const VIEW = /* glsl */ `
 
   #ifdef THROUGH_LENS
     in vec3 vSeen;
-    uniform float uShare;
+    uniform float uShare, uAnew;
     uniform sampler2D tPaintedDark, tPaintedLight; // the picture from the middle of the lens
 
     // This very point of the sheet in that picture; false if something was in front of it
@@ -421,7 +423,8 @@ const VIEW = /* glsl */ `
       // Color and coverage, color and blur (px)
       float blur = blurAt(vToEye.z) * uFrame.z;
       vec2 frame = 0.5 + 0.5 * vSeen.xy / vSeen.z;
-      if (painted(frame)) {
+      // In focus, all pictures would repeat the same few pixels of that one, jagged lines and all
+      if (blur >= uAnew && painted(frame)) {
         oDark *= uShare;
         oLight = uShare * vec4(oLight.rgb, blur);
         return;

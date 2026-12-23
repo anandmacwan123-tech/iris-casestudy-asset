@@ -7,6 +7,10 @@ const { columns, rows } = ATLAS
 /** The light between the petals is worked out at this fraction of the atlas (it is soft anyway). */
 const COARSE = 4
 const BOUNCES = 5
+/** With a very shallow depth of field: from how many points of the lens every sheet is looked through. */
+const POINTS = 12
+/** And what is blurred less than this (px) works out its color anew in every picture through the lens. */
+const ANEW = 6
 /** What createShade() makes of a sheet: one more bounce, only what shines through it, and then all of it. */
 const BOUNCED = 0
 const SEEN = 1
@@ -81,7 +85,7 @@ export function createGlassRenderer(fullscreen, shared) {
   }
 
   /** `count` pictures from points spread evenly over the lens, and at the same time over the pixel. */
-  function drawThroughLens(gl, scene, camera, meshes, target, count) {
+  function drawThroughLens(gl, scene, camera, meshes, target, count, shallow) {
     const { textures } = target
     const fine = meshes.map((mesh) => mesh.geometry)
     for (const mesh of meshes) mesh.geometry = mesh.userData.lighter
@@ -89,6 +93,7 @@ export function createGlassRenderer(fullscreen, shared) {
     gl.setRenderTarget(target)
     gl.clear()
     shared.uShare.value = 1 / count
+    shared.uAnew.value = shallow ? ANEW : 0
     for (let i = 0; i < count; i++) {
       const out = Math.sqrt((i + 0.5) / count)
       const around = i * Math.PI * (3 - Math.sqrt(5))
@@ -108,8 +113,10 @@ export function createGlassRenderer(fullscreen, shared) {
    * @param {number} px plate px per px of the 1024px-tall reference frame
    * @param {number} detail texels along one side of a tile, for a 3:4 frame
    * @param {number} [lens] pictures through the lens (see above); 0 = the quick blur
+   * @param {boolean} [shallow] with `lens`, for a very shallow depth of field: then whatever shines through
+   *   a petal or is mirrored in it blurs as well, by how much nearer or further away it is than the petal
    */
-  function render(gl, scene, camera, meshes, { width, height, px, msaa, detail, lens = 0 }) {
+  function render(gl, scene, camera, meshes, { width, height, px, msaa, detail, lens = 0, shallow = false }) {
     gl.getClearColor(clearColor)
     const clearAlpha = gl.getClearAlpha()
     gl.setClearColor(0x000000, 0)
@@ -142,7 +149,9 @@ export function createGlassRenderer(fullscreen, shared) {
     overAtlas(gl, shade, 1, lit, seen)
 
     // 3. Behind, and that as seen through the sheet
-    overAtlas(gl, gather, 1, behind, lit)
+    gather.uniforms.uPoints.value = shallow ? POINTS : 1
+    overAtlas(gl, gather, shallow ? 2 : 1, behind, lit)
+    gather.uniforms.uPoints.value = 1
     shade.uniforms.uWhat.value = SEEN
     shade.uniforms.uSteps.value = 16
     overAtlas(gl, shade, 1, lit, behind)
@@ -160,9 +169,10 @@ export function createGlassRenderer(fullscreen, shared) {
     shared.uLens.value.x = blur
     if (lens) {
       resize(throughLens, width, height)
-      drawThroughLens(gl, scene, camera, meshes, throughLens, lens)
+      drawThroughLens(gl, scene, camera, meshes, throughLens, lens, shallow)
       ;[passes.settle.uniforms.tDark.value, passes.settle.uniforms.tLight.value] = throughLens.textures
       passes.settle.uniforms.uGap.value = 1.8 / Math.sqrt(lens)
+      passes.settle.uniforms.uCoarse.value = shallow ? 1 : 0
       fullscreen.draw(gl, passes.settle, flower)
     }
 
@@ -248,22 +258,25 @@ const OVER_ATLAS = /* glsl */ `
     return textureLod(tPlace, inAtlas(sheet, uv, lod, uTileSize), lod);
   }
 
-  // How far away this sheet is; next to it, how far away its nearest part is
-  float distanceAt(vec2 uv) {
+  // How far away a sheet is; next to it, how far away its nearest part is
+  float distanceOf(int sheet, vec2 uv) {
     vec2 sum = vec2(0.0);
     for (float lod = uLod; lod < 7.5; lod += 1.0) {
-      sum += (1.0 - sum.y) * placeAt(self, uv, lod).ra;
+      sum += (1.0 - sum.y) * placeAt(sheet, uv, lod).ra;
       if (sum.y > 0.995) break;
     }
     return sum.x / max(sum.y, 1e-4);
   }
+  float distanceAt(vec2 uv) {
+    return distanceOf(self, uv);
+  }
 
-  // Whether any part of this sheet is within reach of a point of its tile
-  bool within(vec2 reach, vec2 uv) {
+  // Whether any part of a sheet is within reach of a point of its tile
+  bool within(int sheet, vec2 reach, vec2 uv) {
     vec2 d = 0.5 * reach;
     float lod = ceil(log2(max(max(reach.x * uTileSize.x, reach.y * uTileSize.y), 1.0)));
-    return placeAt(self, uv + d, lod).a + placeAt(self, uv - d, lod).a
-      + placeAt(self, uv + vec2(d.x, -d.y), lod).a + placeAt(self, uv + vec2(-d.x, d.y), lod).a > 1e-5;
+    return placeAt(sheet, uv + d, lod).a + placeAt(sheet, uv - d, lod).a
+      + placeAt(sheet, uv + vec2(d.x, -d.y), lod).a + placeAt(sheet, uv + vec2(-d.x, d.y), lod).a > 1e-5;
   }
 
   // A sheet sees everything behind it, and what is right in front of it
@@ -367,13 +380,14 @@ function createStart() {
 /** For every sheet: a picture of what it sees, nearest first. */
 function createGather() {
   return pass(
-    { ...atlasUniforms(), tDark: null, tLight: null, uInputSize: vec2(), uRays: vec3(), uMiddle: 0 },
+    { ...atlasUniforms(), tDark: null, tLight: null, uInputSize: vec2(), uRays: vec3(), uMiddle: 0, uLens: vec2(), uFrame: vec3(), uPoints: 1 },
     /* glsl */ `
     ${OVER_ATLAS}
     uniform sampler2D tDark, tLight;
-    uniform vec2 uInputSize;
-    uniform vec3 uRays;
+    uniform vec2 uInputSize, uLens;
+    uniform vec3 uRays, uFrame;
     uniform float uMiddle;
+    uniform int uPoints; // of the lens; 1 = everything as its middle sees it
 
     struct Layer {
       vec4 dark; // color × coverage, coverage
@@ -394,34 +408,63 @@ function createGather() {
       vec2 frame = toFrame(self, tileUv());
       float mine = distanceAt(tileUv());
       // Where it never looks, there is nothing to do. (A few texels more, for the mipmaps)
-      if (!within(uRays.xy / (uMiddle + mine + uRays.z) / uWindows[self].zw + 16.0 / uTileSize, tileUv())) return;
-      // The four nearest are enough: hardly anything shines through more glass than that
-      Layer first = Layer(vec4(0.0), vec3(0.0), 1e4), second = first, third = first, fourth = first;
-      for (int j = 0; j < SHEETS; j++) {
-        vec2 at = toTile(j, frame);
-        if (j == self || !inTile(at)) continue;
-        float lod = levelOf(j, uInputSize);
-        at = inAtlas(j, at, lod, uInputSize);
-        vec4 dark = textureLod(tDark, at, lod);
-        if (dark.a < 0.004) continue;
-        vec4 light = textureLod(tLight, at, lod);
-        Layer next = Layer(dark, light.rgb, light.a / dark.a);
-        next.dark *= sees(mine, next.z);
-        next.light *= sees(mine, next.z);
-        nearestFirst(first, next);
-        nearestFirst(second, next);
-        nearestFirst(third, next);
-        nearestFirst(fourth, next);
-      }
-      vec4 left = vec4(1.0); // how much of each we see, past the ones before it
-      left.y = left.x * (1.0 - first.dark.a);
-      left.z = left.y * (1.0 - second.dark.a);
-      left.w = left.z * (1.0 - third.dark.a);
-      float ground = left.w * (1.0 - fourth.dark.a);
+      if (!within(self, uRays.xy / (uMiddle + mine + uRays.z) / uWindows[self].zw + 16.0 / uTileSize, tileUv())) return;
       vec3 groundDark, groundLight;
       groundAt(frame, groundDark, groundLight);
-      oDark.rgb = mat4x3(first.dark.rgb, second.dark.rgb, third.dark.rgb, fourth.dark.rgb) * left + ground * groundDark;
-      oLight.rgb = mat4x3(first.light, second.light, third.light, fourth.light) * left + ground * groundLight;
+
+      // From elsewhere on the lens, what is further away than this sheet, or nearer, shifts against it
+      int sheets[SHEETS];
+      vec2 shift[SHEETS];
+      float level[SHEETS];
+      int count = 0;
+      for (int j = 0; j < SHEETS; j++) {
+        if (j == self) continue;
+        vec2 at = toTile(j, frame), moves = vec2(0.0);
+        float lod = levelOf(j, uInputSize);
+        if (uPoints > 1) {
+          if (uWindows[j].x > 1.5) continue;
+          moves = uLens.x * uFrame.z * (1.0 / (uMiddle + mine) - 1.0 / (uMiddle + distanceOf(j, at))) / uFrame.xy;
+          vec2 reach = abs(moves) / uWindows[j].zw;
+          if (!within(j, 2.0 * reach + 4.0 * exp2(lod) / uInputSize, at)) continue;
+          reach *= 1.4 / sqrt(float(uPoints)) * uInputSize;
+          lod = max(lod, log2(max(max(reach.x, reach.y), 1e-4)));
+        }
+        sheets[count] = j;
+        shift[count] = moves;
+        level[count++] = lod;
+      }
+      for (int i = 0; i < uPoints; i++) {
+        float around = 2.399963 * float(i);
+        vec2 point = sqrt((float(i) + 0.5) / float(uPoints)) * vec2(cos(around), sin(around));
+        // The four nearest are enough: hardly anything shines through more glass than that
+        Layer first = Layer(vec4(0.0), vec3(0.0), 1e4), second = first, third = first, fourth = first;
+        for (int k = 0; k < count; k++) {
+          int j = sheets[k];
+          vec2 at = toTile(j, frame + point * shift[k]);
+          if (!inTile(at)) continue;
+          float lod = level[k];
+          at = inAtlas(j, at, lod, uInputSize);
+          vec4 dark = textureLod(tDark, at, lod);
+          if (dark.a < 0.004) continue;
+          vec4 light = textureLod(tLight, at, lod);
+          Layer next = Layer(dark, light.rgb, light.a / dark.a);
+          next.dark *= sees(mine, next.z);
+          next.light *= sees(mine, next.z);
+          nearestFirst(first, next);
+          nearestFirst(second, next);
+          nearestFirst(third, next);
+          nearestFirst(fourth, next);
+        }
+        vec4 left = vec4(1.0); // how much of each we see, past the ones before it
+        left.y = left.x * (1.0 - first.dark.a);
+        left.z = left.y * (1.0 - second.dark.a);
+        left.w = left.z * (1.0 - third.dark.a);
+        float ground = left.w * (1.0 - fourth.dark.a);
+        oDark.rgb += mat4x3(first.dark.rgb, second.dark.rgb, third.dark.rgb, fourth.dark.rgb) * left + ground * groundDark;
+        oLight.rgb += mat4x3(first.light, second.light, third.light, fourth.light) * left + ground * groundLight;
+      }
+      oDark.rgb /= float(uPoints);
+      oLight.rgb /= float(uPoints);
     }
   `,
     OUTPUTS
@@ -545,9 +588,9 @@ function createSoften() {
       vec2 uv = tileUv();
       vec2 px = uFrame.z / uFrame.xy / uWindows[self].zw;
       float blur = blurAt(uMiddle + distanceAt(uv));
-      if (!within(1.5 * max(blur, leastBlur(self)) * px, uv)) return; // nowhere near it
+      if (!within(self, 1.5 * max(blur, leastBlur(self)) * px, uv)) return; // nowhere near it
       vec2 disc = max(blurAround(uv, blur), leastBlur(self)) * px;
-      if (!within(disc, uv)) return;
+      if (!within(self, disc, uv)) return;
       // Each tap stands for its share of the disc
       float texels = 3.1416 * disc.x * uTileSize.x * disc.y * uTileSize.y;
       float taps = floor(clamp(texels, 9.0, 18.0));
@@ -573,11 +616,11 @@ function createSoften() {
  */
 function createSettle() {
   return pass(
-    { tDark: null, tLight: null, uFrame: vec3(), uGap: 0 },
+    { tDark: null, tLight: null, uFrame: vec3(), uGap: 0, uCoarse: 0 },
     /* glsl */ `
     uniform sampler2D tDark, tLight; // in the alphas: coverage, blur (px) × coverage
     uniform vec3 uFrame;
-    uniform float uGap; // from one picture to the next, as a share of the blur
+    uniform float uGap, uCoarse; // from one picture to the next, as a share of the blur
     const mat2 GOLDEN = mat2(-0.73736887, 0.67549029, -0.67549029, -0.73736887);
 
     // Px from one picture to the next. Right beside the flower: as in the part next to it
@@ -594,14 +637,24 @@ function createSettle() {
       if (gap < 0.3) return;
       const float TAPS = 18.0;
       float total = 1.0;
+      // As coarse as they lie apart
+      float lod = uCoarse * clamp(log2(gap * 1.77 / sqrt(TAPS)), 0.0, 5.0);
+      if (lod > 0.0) {
+        vec4 dark = textureLod(tDark, vUv, lod), light = textureLod(tLight, vUv, lod);
+        float even = smoothstep(0.7, 0.95, gapAt(vUv, dark, light) / gap);
+        oDark = mix(oDark, dark, even);
+        oLight = mix(oLight, light, even);
+      }
       vec2 dir = vec2(1.0, 0.0);
       for (float i = 0.5; i < TAPS; i++) {
         float away = sqrt(i / TAPS);
         vec2 at = vUv + dir * away * gap / uFrame.xy;
-        vec4 dark = textureLod(tDark, at, 0.0);
-        vec4 light = textureLod(tLight, at, 0.0);
+        vec4 dark = textureLod(tDark, at, lod);
+        vec4 light = textureLod(tLight, at, lod);
         // What is sharper stays where it is
-        float share = exp(-2.0 * away * away) * smoothstep(0.5, 1.0, gapAt(at, dark, light) / (away * gap));
+        float next = gapAt(at, dark, light) / gap;
+        float share = exp(-2.0 * away * away) * smoothstep(0.5, 1.0, next / away);
+        if (lod > 0.0) share *= smoothstep(0.6, 0.9, next);
         oDark += share * dark;
         oLight += share * light;
         total += share;
