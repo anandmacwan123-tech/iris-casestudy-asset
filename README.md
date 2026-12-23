@@ -7,10 +7,10 @@ A slow, ~50 s loop that walks through three parameters of the flower. It is the 
 | Step | What happens |
 | --- | --- |
 | **Focus** | A view from just below, along the one petal that reaches for the camera. It crosses the lens like a wave: close by on the left, the heart further back on the right. The focus glides along it together with the knob, from the petal's colorful edge to the heart, and settles there, right above the knob. The slider lies on quiet ground. It works like a real camera: blur follows the difference in dioptres (1 / distance), so control is finest up close. |
-| **Bloom** | The one moment to see the flower whole: straight on and centered, like a botanical plate. The flower folds into a bud with air around it, then the slider slowly opens it. The camera only moves closer as the petals settle, so they stay inside the lens all the way. When you drag the slider, the flower eases after your finger. |
+| **Bloom** | The one moment to see the flower whole: straight on and centered, like a botanical plate. The flower folds into a bud with air around it, then the slider slowly opens it. The camera only moves closer as the petals settle, so they stay in the clear middle of the lens all the way. When you drag the slider, the flower eases after your finger. |
 | **Color** | A macro of a single petal, sweeping from the heart across the whole lens, close enough for its folds to carry the light and the dark, with the colorful heart below the toggle. The toggle, a round knob in a frosted container, crossfades the lens from the Light to the Dark look. The controls stay dark throughout, and turn cream only as the lens goes dark. |
 
-In every step the small ring grows into a **lens of liquid glass**. The image is clear in the middle; close to the rim it is stretched outwards and splits into colors, and the ring's own line melts away. Outside the lens the flower stays in its Dark look, under a deep blur that fades in as the lens opens.
+In every step the small ring grows into a **lens of liquid glass**. It is flat and clear in the middle and has a rounded edge, where the light bends: petals and leaves that cross it visibly flow out to the rim, with a hint of color. The edge also leaves a soft shade on the side the light comes from and gathers a soft glow on the other, so it reads as glass even over plain ground. The ring's own line melts away. Outside the lens the flower stays in its Dark look, under a deep blur that fades in as the lens opens.
 
 The controls have no outlines, shadows or highlights: the slider is a line and a knob, the toggle a soft pill and a knob.
 
@@ -131,7 +131,7 @@ The 768 × 1024 Figma composition is contain-fitted and centered in any frame (`
 
 - The lens, slider and toggle stay centered.
 - The rings and words stay on the bottom edge. In frames taller than 3:4, a growing ring travels the extra distance up so it still lands in the center.
-- The camera lens is contain-fitted too. Wider frames show more flower at the sides. Taller frames widen the lens just enough to keep the Figma framing, so more stem shows above and below.
+- The camera lens is contain-fitted too. Wider frames show more flower at the sides. Taller frames widen the lens just enough to keep the Figma framing, so more shows above and below; the stem is long enough to always grow out of the picture.
 - Carousel neighbours that slide past the Figma frame's edge fade out instead of being clipped, so wide frames don't reveal them.
 
 Each side can be 240 to 4320 px, rounded to an even number for the video encoders. With a locked aspect, typing one side fills in the other. **Free** lets you set both. Everything is laid out in Figma units and scaled to the composition, including type, ring strokes, the slider, the glass and every blur radius (the blur pyramid adds an octave each time the composition height doubles). As a result, a 600 px and a 1500 px export match once they are scaled to the same size.
@@ -150,7 +150,7 @@ The labels use **GT Planar Light**, from `public/fonts/GT-Planar-Light-Trial.otf
 | When the camera moves between steps | `SHOT_TIMING` in `timeline/tracks.js` |
 | Pace: overall, camera moves, bloom | `PLAYBACK_RATE` in `timeline/tracks.js`, `TIME_WARPS` in `timeline/timewarp.js` |
 | Petal glass: how far it bends, color split, frost, how much petals mirror each other | `PETAL_GLASS` in `scene/looks.js` |
-| Lens and toggle glass: how far it bends, color split | `GLASS` in `scene/config.js` |
+| Lens and toggle glass: how far the edge bends, color split, the light along the edge | `GLASS` in `scene/config.js` |
 | Blur outside the lens | `WINDOW_LOOK.outsideBlurLevel` in `scene/config.js` |
 | Flutter, breeze, breathing, gliding light | `AMBIENT` in `scene/config.js` |
 | Bud and open poses | `BLOOM_POSES` in `scene/config.js` |

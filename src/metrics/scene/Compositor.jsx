@@ -152,15 +152,19 @@ export function Compositor({ glass, controller, quality }) {
       // The ring travels up from the bottom edge; the lens follows it exactly
       const lensY = s.windowCY + L.bottom * (1 - (s.windowTravel ?? 1))
       u.uLens.value.set(s.windowCX, lensY, s.windowR, s.windowAlpha)
-      const band = Math.min(GLASS.lens.band, GLASS.maxBandOfRadius * s.windowR)
-      u.uLensGlass.value.set(band, (band * GLASS.lens.bend) / GLASS.lens.band)
-      u.uDispersion.value.set(GLASS.red, GLASS.blue)
+      const { lens, pill } = GLASS
+      const band = Math.min(lens.band, lens.maxBandOfRadius * s.windowR)
+      u.uLensGlass.value.set(band, (band * lens.bend) / lens.band)
+      u.uLensSplit.value.set(lens.red, lens.blue)
+      const towardsLight = lens.light.from * THREE.MathUtils.DEG2RAD
+      u.uLensLight.value.set(Math.cos(towardsLight), Math.sin(towardsLight), lens.light.shade, lens.light.glow)
 
       const { width: pillW, height: pillH } = TOGGLE.pill
       const grow = pillGrowth(s)
       u.uPillOn.value = pillOn
       u.uPill.value.set(TOGGLE.trackLeft + TOGGLE.width / 2, SLIDER.centerY, (pillW / 2) * grow, (pillH / 2) * grow)
-      u.uPillGlass.value.set(GLASS.pill.band, GLASS.pill.bend, GLASS.pill.frostLevel)
+      u.uPillGlass.value.set(pill.band, pill.bend, pill.frostLevel)
+      u.uPillSplit.value.set(pill.red, pill.blue)
       u.uEdge.value = WINDOW_LOOK.edgePx / L.scale
       fs.draw(gl, res.compositeMat, res.composite)
 

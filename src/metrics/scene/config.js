@@ -8,6 +8,8 @@ export const MODEL = {
   scale: 8,
   y: -3.4,
   rotationY: Math.PI / 4,
+  /** World units the stem goes on below its modelled end, which tall frames (9:16) would show. */
+  moreStem: 2.6,
   /** Subdivision levels that round the low-poly model. The petals are seen from very close. */
   smoothing: { petals: 3, rest: 2 },
   /** World units the parts at the heart sit further back, so they don't poke through the petals. */
@@ -40,20 +42,32 @@ export const WINDOW_LOOK = {
 }
 
 /**
- * Liquid glass, for the lens and for the toggle's container. Clear in the middle;
- * within `band` px of the rim the image is stretched towards it, by up to `bend` px.
- * `bend` has to stay below 0.29 × `band`: any more and the glass would fold the petals
- * back on themselves at the rim. Sizes are Figma px at full size.
+ * Liquid glass, for the lens and for the toggle's container. Sizes are Figma px at full size.
+ * `red` and `blue` are the dispersion: how much more red bends than green, and how much less blue.
  */
 export const GLASS = {
-  lens: { band: 84, bend: 24 },
+  /**
+   * The lens is a disc of clear glass with a rounded edge. It is flat in the middle; over the
+   * last `band` px it bends the light, by up to `bend` px, so whatever crosses the edge visibly
+   * flows out to the rim. Keep `bend` below ⅔ of `band`: any more and the picture folds back on
+   * itself, so edges show up twice and stray spots appear. A wider band reaches the petals
+   * in BLOOM (see shots.js) and draws their tips out.
+   */
+  lens: {
+    band: 64,
+    bend: 42,
+    red: 1.13,
+    blue: 0.88,
+    /**
+     * Light across the edge, also where nothing crosses it: it comes `from` this angle (degrees,
+     * 0 = right, -90 = above), leaves a soft shade on that side and gathers on the other.
+     */
+    light: { from: -135, shade: 0.3, glow: 0.5 },
+    /** On a small, growing ring the band takes up to this much of the radius: a bead of glass. */
+    maxBandOfRadius: 0.8
+  },
   /** Smaller, and frosted (Figma frost 5 ≈ blur level 2). */
-  pill: { band: 19, bend: 5, frostLevel: 2.4 },
-  /** On a small, growing ring the band takes up to this much of the radius: a bead of glass. */
-  maxBandOfRadius: 0.8,
-  /** Dispersion: red bends this much more than green, blue this much less. */
-  red: 1.45,
-  blue: 0.55
+  pill: { band: 19, bend: 5, red: 1.45, blue: 0.55, frostLevel: 2.4 }
 }
 
 /** The toggle's container opens a little as it fades in, together with its track. */

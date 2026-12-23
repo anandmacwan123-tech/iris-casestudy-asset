@@ -155,11 +155,13 @@ export const createComposite = () =>
       uOutsideLevel: 0,
       uLightMix: 0,
       uLens: new THREE.Vector4(384, 512, 383, 0),
-      uLensGlass: new THREE.Vector2(56, 78),
+      uLensGlass: new THREE.Vector2(64, 42),
+      uLensSplit: new THREE.Vector2(1, 1),
+      uLensLight: new THREE.Vector4(0, -1, 0, 0),
       uPill: new THREE.Vector4(384, 512, 42, 20),
-      uPillGlass: new THREE.Vector3(14, 11, 2),
+      uPillGlass: new THREE.Vector3(19, 5, 2),
+      uPillSplit: new THREE.Vector2(1, 1),
       uPillOn: 0,
-      uDispersion: new THREE.Vector2(1.14, 0.87),
       uEdge: 1
     },
     /* glsl */ `
@@ -184,10 +186,12 @@ export const createComposite = () =>
     uniform float uLightMix;
     uniform vec4 uLens;        // centre, radius, opacity
     uniform vec2 uLensGlass;   // refracting band, bend
+    uniform vec2 uLensSplit;   // dispersion: how much further red bends, and less blue does
+    uniform vec4 uLensLight;   // where light comes from, shade on that side, glow on the other
     uniform vec4 uPill;        // centre, half size
     uniform vec3 uPillGlass;   // refracting band, bend, frost level
+    uniform vec2 uPillSplit;
     uniform float uPillOn;
-    uniform vec2 uDispersion;  // how much further red bends, and less blue does
     uniform float uEdge;       // anti-aliasing width
 
     vec2 toUv(vec2 q) {
@@ -225,13 +229,13 @@ export const createComposite = () =>
 
     // Looks bend px further inwards, so the image is stretched towards the rim. Red
     // reaches further than blue: edges near the rim fan out into color.
-    vec3 refracted(vec2 q, vec2 outward, float bend, float level) {
+    vec3 refracted(vec2 q, vec2 outward, float bend, vec2 split, float level) {
       if (bend < 0.3) return insideAt(q, level);
       const int TAPS = 14;
       vec3 sum = vec3(0.0);
       vec3 total = vec3(0.0);
-      float reach = (uDispersion.x - uDispersion.y) * 0.75;
-      float middle = (uDispersion.x + uDispersion.y) * 0.5;
+      float reach = (split.x - split.y) * 0.75;
+      float middle = (split.x + split.y) * 0.5;
       float start = grain(gl_FragCoord.xy); // a fine grain instead of steps, at any size
       for (int i = 0; i < TAPS; i++) {
         float t = (float(i) + start) / float(TAPS); // 0 = red … 1 = blue
@@ -242,10 +246,9 @@ export const createComposite = () =>
       return sum / total;
     }
 
-    // Clear in the middle, bending ever more towards the rim
-    float bendAt(float r, float radius, float band) {
-      float u = clamp((r - radius + band) / max(band, 1e-3), 0.0, 1.0);
-      return u * u;
+    // 0 in the clear middle; rises from where the glass starts to curve to 1 at the rim
+    float curving(float r, float radius, float band) {
+      return clamp((r - radius + band) / max(band, 1e-3), 0.0, 1.0);
     }
 
     vec3 ACESFilmic(vec3 x) {
@@ -268,17 +271,28 @@ export const createComposite = () =>
       float r = length(p);
       float win = (1.0 - smoothstep(uLens.z - uEdge, uLens.z, r)) * uLens.w;
       if (win > 0.0) {
-        vec3 inside = refracted(q, p / max(r, 1e-4), uLensGlass.y * bendAt(r, uLens.z, uLensGlass.x), 0.0);
+        vec2 outward = p / max(r, 1e-4);
+        float u = curving(r, uLens.z, uLensGlass.x);
+        // Sets in softly, then bends at an even rate: as far as possible without folding
+        float bend = u < 0.4 ? 1.5625 * u * u : 1.25 * u - 0.25;
+        vec3 inside = refracted(q, outward, uLensGlass.y * bend, uLensSplit, 0.0);
 
-        // Toggle container: the same lens as a pill, frosted
+        // The rounded edge bends the light as well: a soft shade on the side it comes from,
+        // and on the far side a crescent where it gathers, just inside the rim
+        float facing = dot(outward, uLensLight.xy);
+        float shade = u * u * (3.0 - 2.0 * u);
+        float crescent = 0.4 * shade + 0.6 * sin(3.14159265 * pow(u, 1.6));
+        inside *= 1.0 - uLensLight.z * max(facing, 0.0) * shade + uLensLight.w * max(-facing, 0.0) * crescent;
+
+        // Toggle container: a small pill of glass, frosted
         if (uPillOn > 0.0) {
           vec2 c = q - uPill.xy;
           c.x -= clamp(c.x, uPill.w - uPill.z, uPill.z - uPill.w);
           float pr = length(c);
           float pill = 1.0 - smoothstep(uPill.w - uEdge, uPill.w, pr);
           if (pill > 0.0) {
-            float bend = uPillGlass.y * bendAt(pr, uPill.w, uPillGlass.x) * uPillOn;
-            vec3 frosted = refracted(q, c / max(pr, 1e-4), bend, uPillGlass.z * uPillOn);
+            float v = curving(pr, uPill.w, uPillGlass.x);
+            vec3 frosted = refracted(q, c / max(pr, 1e-4), uPillGlass.y * v * v * uPillOn, uPillSplit, uPillGlass.z * uPillOn);
             inside = mix(inside, frosted, pill * smoothstep(0.0, 0.3, uPillOn));
           }
         }

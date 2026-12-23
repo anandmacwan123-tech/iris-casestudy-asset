@@ -66,12 +66,13 @@ export const SHOTS = {
   /**
    * BLOOM is the one moment to see the flower whole: straight on, centred on its
    * stem like a botanical plate. Petals swing out further than they come to rest, so the
-   * camera leaves them that room and only moves in as they settle: always inside the lens.
+   * camera leaves them that room and only moves in as they settle: always in the clear
+   * middle of the lens, never in its curved edge.
    */
   bloom: {
-    from: { target: [0.64, 0.79, 1.23], azimuth: 30, elevation: 9, distance: 12.6, fov: 30 },
-    to: { target: [0.435, 0.94, 1.343], azimuth: 30, elevation: 9, distance: 10.3, fov: 30 },
-    push: [0.65, 1],
+    from: { target: [0.64, 0.79, 1.23], azimuth: 30, elevation: 9, distance: 13.2, fov: 30 },
+    to: { target: [0.435, 0.94, 1.343], azimuth: 30, elevation: 9, distance: 10.6, fov: 30 },
+    push: [0.66, 1],
     aperture: 0,
     life: 0.8
   },
